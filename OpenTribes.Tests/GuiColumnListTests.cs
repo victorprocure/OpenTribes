@@ -78,6 +78,37 @@ public class GuiColumnListTests
     }
 
     [Fact]
+    public void MasterListTextSortKeepsEachAddressWithItsName() // #75
+    {
+        var fx = new GuiFixture();
+        var list = GuiFixture.Make("FearGui::MasterServerList", 0, 0, 244, 74, ("active", (byte)1));
+        list.Name = "Masters";
+        fx.Content(list);
+        var m = (GuiMasterList)list;
+        m.AddMaster("b Master", "b.example", 1);
+        m.AddMaster("c Master", "c.example", 2);
+        m.AddEntry("a Master", 3);
+        fx.Interp.Evaluate("FGTextList::sort(Masters);");
+        Assert.Equal(["a Master", "b Master", "c Master"], m.Entries.Select(e => e.Text));
+        Assert.Equal(["", "b.example", "c.example"], Enumerable.Range(0, 3).Select(m.AddressOf));
+    }
+
+    [Fact]
+    public void GenericAddOnTheMasterListGivesTheRowAnEmptyAddress() // #75
+    {
+        var fx = new GuiFixture();
+        var list = GuiFixture.Make("FearGui::MasterServerList", 0, 0, 244, 74, ("active", (byte)1));
+        list.Name = "Masters";
+        fx.Content(list);
+        fx.Interp.Evaluate("FGMasterList::addEntry(Masters, \"US Master\", \"a.example:1\", 0);");
+        fx.Interp.Evaluate("TextList::AddLine(Masters, \"Extra\");");
+        var m = (GuiMasterList)list;
+        Assert.Equal(2, m.Entries.Count);
+        Assert.Equal("", m.AddressOf(m.FindText("Extra")));
+        fx.Frame();
+    }
+
+    [Fact]
     public void ColumnListIsAsHighAsItsHeaderAndRows()
     {
         var fx = new GuiFixture();
@@ -223,6 +254,20 @@ public class ServerListRowTests
         l.RemoveServer(l.Servers[l.Selected]);
         Assert.Equal(-1, l.Selected);
         Assert.Single(l.Servers);
+    }
+
+    [Fact]
+    public void SortAddAndDeleteKeepTheRowsAndServerRecordsTogether() // #75
+    {
+        var l = MakeList();
+        l.AddServer(new GuiServerList.Server(1, "Zed", "IP:1.2.3.4:1", "1.11", 5, false));
+        l.AddServer(new GuiServerList.Server(2, "Alpha", "IP:1.2.3.4:2", "1.11", 5, false));
+        l.AddServer(new GuiServerList.Server(3, "Mid", "IP:1.2.3.4:3", "1.11", 5, false));
+        l.SortText();
+        l.AddEntry("stray", 9);
+        l.DeleteById(2);
+        Assert.Equal(l.Servers.Select(s => (s.Name, s.Id)), l.Entries);
+        Assert.Equal(["Zed", "Mid"], l.Servers.Select(s => s.Name));
     }
 }
 

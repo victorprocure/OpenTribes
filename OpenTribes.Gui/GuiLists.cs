@@ -28,7 +28,7 @@ public class GuiList : GuiActive
     /// <summary>Adds a row.</summary>
     /// <param name="text">The text.</param>
     /// <param name="id">The id.</param>
-    public void AddEntry(string text, int id) => Entries.Add((text, id));
+    public virtual void AddEntry(string text, int id) => Entries.Add((text, id));
     /// <summary>Removes every row and the selection.</summary>
     public virtual void Clear() { Entries.Clear(); Selected = -1; }
 
@@ -42,7 +42,7 @@ public class GuiList : GuiActive
     public int FindText(string text) => Entries.FindIndex(e => string.Equals(e.Text, text, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Sorts the rows by text, case insensitive.</summary>
-    public void SortText() => Entries.Sort((a, b) => string.Compare(a.Text, b.Text, StringComparison.OrdinalIgnoreCase));
+    public virtual void SortText() => Entries.Sort((a, b) => string.Compare(a.Text, b.Text, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Removes the row with an id.</summary>
     /// <param name="id">The id.</param>

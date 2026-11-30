@@ -337,6 +337,31 @@ public sealed class GuiMasterList : GuiColumnList
         Selected = selId == int.MinValue ? -1 : Entries.FindIndex(e => e.Id == selId);
     }
 
+    /// <summary>Adds a row with an empty address (the generic list commands give none).</summary>
+    /// <param name="text">The name.</param>
+    /// <param name="id">The id.</param>
+    public override void AddEntry(string text, int id)
+    {
+        Entries.Add((text, id));
+        _addresses.Add("");
+    }
+
+    /// <summary>Sorts the rows by name, case insensitive. Each address moves with its name.</summary>
+    public override void SortText()
+    {
+        var rows = new List<((string Text, int Id) Entry, string Addr)>();
+        for (var i = 0; i < Entries.Count; ++i)
+            rows.Add((Entries[i], _addresses[i]));
+        rows.Sort((a, b) => string.Compare(a.Entry.Text, b.Entry.Text, StringComparison.OrdinalIgnoreCase));
+        Entries.Clear();
+        _addresses.Clear();
+        foreach (var (entry, addr) in rows)
+        {
+            Entries.Add(entry);
+            _addresses.Add(addr);
+        }
+    }
+
     /// <inheritdoc/>
     public override void DeleteById(int id)
     {
@@ -919,7 +944,23 @@ public sealed class GuiServerList : GuiColumnList
     public void AddServer(Server s)
     {
         _servers.Add(s);
-        AddEntry(s.Name, s.Id);
+        base.AddEntry(s.Name, s.Id);
+    }
+
+    /// <summary>Ignores a row without a server record: rows come only from <see cref="AddServer"/>.</summary>
+    /// <param name="text">The text.</param>
+    /// <param name="id">The id.</param>
+    public override void AddEntry(string text, int id) { }
+
+    /// <summary>Leaves the rows in place: each row has a server record that a text sort would leave behind.</summary>
+    public override void SortText() { }
+
+    /// <summary>Removes the row with an id together with its server record.</summary>
+    /// <param name="id">The id.</param>
+    public override void DeleteById(int id)
+    {
+        if (_servers.Find(s => s.Id == id) is { } s)
+            RemoveServer(s);
     }
 
     /// <summary>Replaces a row for an address already listed: it takes the new fields in place (004c5320).</summary>
