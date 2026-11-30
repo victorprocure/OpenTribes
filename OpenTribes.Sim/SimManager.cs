@@ -85,11 +85,22 @@ public sealed class SimManager : SimGroup
         return unchecked((int)v);
     }
 
-    /// <summary>Drops the queued events and deletes the members.</summary>
+    /// <summary>Drops the queued events, then unregisters and deletes the members newest first.</summary>
+    /// <remarks>Follows the stock SimManager destructor: each member's OnRemove runs before it is deleted.</remarks>
     public override void Destroy()
     {
         _events.Clear();
-        base.Destroy();
+        OnRegister = null; // the world's connections are closed, nothing listens any more
+        OnUnregister = null;
+        var members = new List<SimObject>(MemberList);
+        members.Sort((a, b) => b.Sequence().CompareTo(a.Sequence()));
+        foreach (var m in members)
+        {
+            if (m.RawManager != null)
+                UnregisterObject(m);
+            m.Destroy();
+        }
+        MemberList.Clear();
     }
 
     // src/sim/sim_manager.cpp SimManager::allocateId.

@@ -146,8 +146,8 @@ public class SimSet : SimObject
         if (!OwnsMembers || _releasing)
             return;
         _releasing = true;
-        foreach (var m in MemberList)
-            m.Destroy();
+        for (var i = MemberList.Count - 1; i >= 0; --i)
+            MemberList[i].Destroy(); // newest first, as the stock destructor
         _releasing = false;
     }
 
@@ -216,7 +216,8 @@ public class SimSet : SimObject
         return null;
     }
 
-    /// <summary>Unregisters the members when the set owns them, otherwise releases them.</summary>
+    /// <summary>Unregisters the members newest first when the set owns them, otherwise releases them.</summary>
+    /// <remarks>Owned members stay in the set, oldest first, for <see cref="Destroy"/> (stock SimSet onRemove and destructor).</remarks>
     public override void OnRemove()
     {
         var members = new List<SimObject>(MemberList);
@@ -225,9 +226,12 @@ public class SimSet : SimObject
             if (_releasing)
                 return;
             _releasing = true;
-            foreach (var m in members)
-                if (m != this && m.Manager() != null)
-                    Manager()!.UnregisterObject(m);
+            members.Sort((a, b) => a.Sequence().CompareTo(b.Sequence()));
+            for (var i = members.Count - 1; i >= 0; --i)
+                if (members[i] != this && members[i].Manager() != null)
+                    Manager()!.UnregisterObject(members[i]);
+            MemberList.Clear();
+            MemberList.AddRange(members);
             _releasing = false;
             return; // the destructor deletes them
         }
