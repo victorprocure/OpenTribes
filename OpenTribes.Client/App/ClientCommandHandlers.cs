@@ -93,7 +93,10 @@ public sealed class ClientCommandHandlers
         }
         try
         {
-            Process.Start(new ProcessStartInfo { FileName = OperatingSystem.IsWindows() ? what : OperatingSystem.IsMacOS() ? "open" : "xdg-open", Arguments = OperatingSystem.IsWindows() ? "" : "\"" + what + "\"", UseShellExecute = OperatingSystem.IsWindows() });
+            var psi = new ProcessStartInfo { FileName = OperatingSystem.IsWindows() ? what : OperatingSystem.IsMacOS() ? "open" : "xdg-open", UseShellExecute = OperatingSystem.IsWindows() };
+            if (!OperatingSystem.IsWindows())
+                psi.ArgumentList.Add(what);
+            Process.Start(psi);
         }
         catch (Exception)
         {
