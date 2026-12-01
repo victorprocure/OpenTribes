@@ -152,4 +152,45 @@ public class TurretGhostPoseTests
             p.Tick(0.05);
         Assert.Equal(-1, p.PowerSound);
     }
+
+    // #38: the control turret's ghost carries no mode, so the control state block raises it and the turret unfolds.
+    [Fact]
+    public void ControlStateActivatesTheTurretLikeTheGhostMode()
+    {
+        var p = New();
+        p.OnControlState(0, 2);
+        Assert.Equal(2, p.Mode);
+        for (var i = 0; i < 42; ++i)
+            p.Tick(0.05);
+        Assert.True(p.OnFire);
+        Assert.Equal(1.0, p.Position);
+        p.OnControlState(0, 3);
+        Assert.Equal(3, p.Mode);
+    }
+
+    [Fact]
+    public void ControlStateRestartsFireOnlyWhenTheCountChanges() // Turret_readControlState 0045711c
+    {
+        var p = New();
+        p.OnControlState(0, 3);
+        p.Tick(0.5);
+        var pos = p.Position;
+        p.OnControlState(0, 3);                 // the same block again changes nothing
+        Assert.Equal(pos, p.Position);
+        p.OnControlState(1, 3);
+        Assert.True(p.OnFire);
+        Assert.Equal(0, p.Position);
+        Assert.Equal(1, p.FireCount);
+    }
+
+    [Fact]
+    public void ControlStateStoresADropToOffWhileDeactivating() // the ghost unpack keeps 1 against a 0, the control state does not
+    {
+        var p = New();
+        p.OnControlState(0, 3);
+        p.OnControlState(0, 1);
+        Assert.Equal(1.0, p.Position);
+        p.OnControlState(0, 0);
+        Assert.Equal(0, p.Mode);
+    }
 }

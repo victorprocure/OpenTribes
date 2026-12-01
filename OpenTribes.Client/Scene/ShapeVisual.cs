@@ -435,16 +435,19 @@ public class ShapeVisual : Visual
             t.TimeScale = 0;
     }
 
-    /// <summary>Sets the aim of a Turret that is the control object.</summary>
+    /// <summary>Sets the aim of a Turret that is the control object and applies the fire count and mode of its control state block.</summary>
     /// <param name="rotation">The rotation.</param>
     /// <param name="elevation">The elevation.</param>
     /// <param name="minElevation">The lower elevation limit.</param>
     /// <param name="maxElevation">The upper elevation limit.</param>
-    /// <remarks>Follows Turret_readControlState (0045711c) and Turret_clientUpdate (00456428), which write +0x8b4 and +0x8b8, and Turret_updateAim (00456874), which hands the thread positions on (item 7 of docs/static-sim.md 14.5): elevate = (elevation - min) / (max - min) when the limits differ, turn = rotation / 2 pi (the rotation limits are 0 and 0). The ghost sends no aim to its owner.</remarks>
-    public void SetTurretAim(float rotation, float elevation, float minElevation, float maxElevation)
+    /// <param name="fireCount">The fire count of the control state.</param>
+    /// <param name="mode">The mode of the control state.</param>
+    /// <remarks>Follows Turret_readControlState (0045711c) and Turret_clientUpdate (00456428), which write +0x8b4 and +0x8b8, and Turret_updateAim (00456874), which hands the thread positions on (item 7 of docs/static-sim.md 14.5): elevate = (elevation - min) / (max - min) when the limits differ, turn = rotation / 2 pi (the rotation limits are 0 and 0). The ghost sends no aim, fire count or mode to its owner, so the control state also drives the power and fire thread.</remarks>
+    public void SetTurretAim(float rotation, float elevation, float minElevation, float maxElevation, int fireCount, int mode)
     {
         if (TurretPose is { } pose)
         {
+            pose.OnControlState(fireCount, mode);
             pose.Rotation = rotation;
             SyncTurret();
         }
@@ -526,7 +529,10 @@ public class ShapeVisual : Visual
         if (u.Fields.Any(f => f.Name == "rotation"))
             pose.Rotation = Num("rotation") * TurretGhostPose.TwoPi;
         if (u.Fields.Any(f => f.Name == "fireState"))
+        {
+            pose.FireCount = (int)Num("fireState");
             pose.OnFireCount();
+        }
         if (u.Fields.Any(f => f.Name == "mode"))
             pose.OnMode((int)Num("mode"));
         SyncTurret();

@@ -653,7 +653,8 @@ public sealed class LiveGame : IDisposable
             return;
         var tc = n.Prediction.Turret;
         sv.TryElevationLimits(out var min, out var max);
-        sv.SetTurretAim(tc.Rotation, tc.Elevation, min, max);
+        // Turret_readControlState 0045711c: the control state also drives the power and fire thread.
+        sv.SetTurretAim(tc.Rotation, tc.Elevation, min, max, tc.FireCount, tc.Mode);
     }
 
     // The Flier client threads (Flier_clientUpdate 0042e254) read the state of the simulated copy.

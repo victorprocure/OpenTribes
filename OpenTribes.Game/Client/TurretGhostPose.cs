@@ -18,8 +18,10 @@ public sealed class TurretGhostPose
     public bool OnFire { get; private set; }
     /// <summary>Gets the power sound the last Tick asked for (the datablock sounds at +0x13c and +0x140): 1 activation, -1 deactivation, 0 none.</summary>
     public int PowerSound { get; private set; }
-    /// <summary>Gets the turret mode.</summary>
+    /// <summary>Gets the turret mode (+0x8cc).</summary>
     public int Mode { get; private set; }
+    /// <summary>Gets or sets the last fire count (+0x908). The ghost unpack and the control state both store it.</summary>
+    public int FireCount { get; set; }
     /// <summary>Gets or sets the rotation in radians (+0x8b4). The turn thread sits at the rotation divided by two pi.</summary>
     public double Rotation { get; set; }
 
@@ -84,6 +86,34 @@ public sealed class TurretGhostPose
             return;
         UseFire();
         Set(0.0);
+    }
+
+    /// <summary>Handles the fire count and mode of the control state block, for a turret that is the control object (its ghost carries neither).</summary>
+    /// <param name="fireCount">The fire count.</param>
+    /// <param name="mode">The mode.</param>
+    /// <remarks>Follows Turret_readControlState (0045711c): a fire count that differs from the stored one restarts <c>fire</c> at 0. The thread takes <c>power</c> only on a drop from on to deactivating (end of the sequence) or a rise from off to activating (start). The mode is always stored. It sees the values of the last block, so calling it again with them changes nothing.</remarks>
+    public void OnControlState(int fireCount, int mode)
+    {
+        if (fireCount != FireCount && HasThread)
+        {
+            UseFire();
+            Set(0.0);
+        }
+        FireCount = fireCount;
+        if (HasThread)
+        {
+            if (mode == 1 && Mode == 3)
+            {
+                UsePower();
+                Set(1.0);
+            }
+            else if (mode == 2 && Mode == 0)
+            {
+                UsePower();
+                Set(0.0);
+            }
+        }
+        Mode = mode;
     }
 
     /// <summary>Handles the mode block of the unpack.</summary>
