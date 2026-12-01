@@ -8,3 +8,4 @@ base/
 *.exe
 *.dll
 console.log
+BenchmarkDotNet.Artifacts/

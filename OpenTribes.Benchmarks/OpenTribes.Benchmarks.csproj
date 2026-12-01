@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsPublishable>false</IsPublishable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="BenchmarkDotNet" Version="0.15.8" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The synthetic world builders of the unit tests, compiled into this assembly instead of copied. -->
+    <Compile Include="..\OpenTribes.Tests\Fixtures.cs" Link="Shared\Fixtures.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\OpenTribes.ClientNet\OpenTribes.ClientNet.csproj" />
+    <ProjectReference Include="..\OpenTribes.Client\OpenTribes.Client.csproj" />
+    <ProjectReference Include="..\OpenTribes.Core\OpenTribes.Core.csproj" />
+    <ProjectReference Include="..\OpenTribes.Game\OpenTribes.Game.csproj" />
+    <ProjectReference Include="..\OpenTribes.Gui\OpenTribes.Gui.csproj" />
+    <ProjectReference Include="..\OpenTribes.Platform\OpenTribes.Platform.csproj" />
+    <ProjectReference Include="..\OpenTribes.Script\OpenTribes.Script.csproj" />
+    <ProjectReference Include="..\OpenTribes.Server\OpenTribes.Server.csproj" />
+    <ProjectReference Include="..\OpenTribes.Sim\OpenTribes.Sim.csproj" />
+    <ProjectReference Include="..\OpenTribes.World\OpenTribes.World.csproj" />
+  </ItemGroup>
+</Project>
