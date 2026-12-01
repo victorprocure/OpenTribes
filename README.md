@@ -66,6 +66,12 @@ The master server list is empty, so join servers by address.
 
     dotnet test OpenTribes.sln
 
+## Run the benchmarks
+
+    dotnet run -c Release --project OpenTribes.Benchmarks -- --filter '*'
+
+See `OpenTribes.Benchmarks/README.md` for single benchmarks and the short run.
+
 ## Builds for other platforms
 
     dotnet publish OpenTribes.Client -c Release -r win-x64 --self-contained -o dist/win-x64
