@@ -442,14 +442,15 @@ public sealed class LiveGame : IDisposable
         if (Net?.PredictWorld != null && Net.Prediction.ControlledObject is Player p && Net.Prediction.Active && pose is { FirstPerson: true } cp)
         {
             var d = Net.Prediction.DisplayPosition();
-            if (p.MountId != 0 && DemoRender.RiderCamera(Model, cp.ControlGhost, p.Transform, d, p.Pitch) is { } rc)
+            var (yaw, pitch) = _app.Opt.StockAim ? (p.Rotation[2], p.Pitch) : PendingAim(p.Rotation[2], p.Pitch, _app.Play.Moves);
+            if (p.MountId != 0 && DemoRender.RiderCamera(Model, cp.ControlGhost, p.Transform, d, pitch) is { } rc)
             {
                 pose = rc;
             }
             else
             {
-                var (ex, ey, ez) = DemoRender.EyeOf(Model, cp.ControlGhost, d[0], d[1], d[2], p.Rotation[2], p.Pitch);
-                pose = new DemoRender.CameraPose(ex, ey, ez, p.Rotation[2] * 180 / Math.PI, p.Pitch * 180 / Math.PI, true, cp.ControlGhost);
+                var (ex, ey, ez) = DemoRender.EyeOf(Model, cp.ControlGhost, d[0], d[1], d[2], yaw, pitch);
+                pose = new DemoRender.CameraPose(ex, ey, ez, yaw * 180 / Math.PI, pitch * 180 / Math.PI, true, cp.ControlGhost);
             }
         }
         // Player_getCameraTransform 00412324: with the view distance (PSC +0x9c) at 0.01 or more the camera starts at the chase camera
@@ -491,6 +492,25 @@ public sealed class LiveGame : IDisposable
     }
 
     private DemoRender.CameraPose? _lastPose;
+
+    /// <summary>Gets the view aim of the predicted player with the mouse input of the move still being built.</summary>
+    /// <param name="yaw">The yaw after the last sent move.</param>
+    /// <param name="pitch">The pitch after the last sent move.</param>
+    /// <param name="moves">The move builder.</param>
+    /// <returns>The yaw and pitch to draw.</returns>
+    /// <remarks>Departs from stock, which turns the view only when a move is sent, up to 32 ms after the mouse moved. The turn and pitch are clamped as the move write clamps them and added as the player's move step adds them (yaw wrapped to 0..2pi, pitch held to +-1.5358897), so the view lands on the aim of the next move. <c>--stock-aim</c> turns it off.</remarks>
+    public static (float Yaw, float Pitch) PendingAim(float yaw, float pitch, MoveBuilder moves)
+    {
+        const float twoPi = 6.2831855f;
+        const float maxPitch = 1.5358897f;
+        var y = yaw + Math.Clamp(moves.TurnAcc, -Moves.MoveMaxTurn, Moves.MoveMaxTurn);
+        if (y < 0)
+            y += twoPi;
+        else if (y > twoPi)
+            y -= twoPi;
+        var p = Math.Clamp(pitch + Math.Clamp(moves.PitchAcc, -Moves.MoveMaxTurn, Moves.MoveMaxTurn), -maxPitch, maxPitch);
+        return (y, p);
+    }
 
     /// <summary>Gets the eye and muzzle transforms of the control Vehicle, Flier or Turret in world space for the aim markers.</summary>
     /// <param name="ghost">The control ghost index.</param>

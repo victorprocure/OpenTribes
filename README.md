@@ -55,6 +55,7 @@ Useful options:
 | `--no-audio` | Start without sound |
 | `--allow-remote` | Allow connecting to servers outside this machine, and let a hosted public game announce itself to master servers outside it. Without it the client only talks to 127.0.0.1 |
 | `--allow-browser` | Let in-game links open in your web browser |
+| `--stock-aim` | Turn the view only when a move is sent, every 32 ms, as the original does. Without it the view also follows the mouse input of the move still being built |
 | `+connect HOST:PORT` | Join that server at start-up |
 | `-host MISSION` | Host that mission from this process and join it |
 | `-mod NAME` | Load a mod folder |

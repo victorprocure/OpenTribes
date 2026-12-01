@@ -131,4 +131,26 @@ public sealed class ClientViewTests
         Assert.Equal(0f, pitch);          // the pitch is still set to 0, the move keeps its value
         Assert.Equal(0.25f, b.PitchAcc);
     }
+
+    // The view follows the mouse input of the move still being built, clamped and wrapped as the move step does it.
+    [Fact]
+    public void PendingAimAddsTheUnsentTurnAndPitch()
+    {
+        var b = new MoveBuilder { TurnAcc = 0.25f, PitchAcc = -0.5f };
+        var (yaw, pitch) = OpenTribes.Client.App.LiveGame.PendingAim(1f, 0.2f, b);
+        Assert.Equal(1.25f, yaw, 5);
+        Assert.Equal(-0.3f, pitch, 5);
+    }
+
+    [Fact]
+    public void PendingAimWrapsTheYawAndHoldsThePitch()
+    {
+        var b = new MoveBuilder { TurnAcc = -0.5f, PitchAcc = 0.5f };
+        var (yaw, pitch) = OpenTribes.Client.App.LiveGame.PendingAim(0.25f, 1.5f, b);
+        Assert.Equal(6.2831855f - 0.25f, yaw, 5);
+        Assert.Equal(1.5358897f, pitch);
+        b.TurnAcc = 3f;
+        (yaw, _) = OpenTribes.Client.App.LiveGame.PendingAim(0f, 0f, b);
+        Assert.Equal(1f, yaw);
+    }
 }

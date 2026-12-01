@@ -47,6 +47,8 @@ public sealed class ClientOptions
     public bool AllowBrowser { get; set; }
     /// <summary>True to draw the control object from the server state, with client-net.md 4.4 off (<c>--no-predict</c>).</summary>
     public bool NoPredict { get; set; }
+    /// <summary>True to show the aim of the last sent move only, as stock does (<c>--stock-aim</c>).</summary>
+    public bool StockAim { get; set; }
     /// <summary>The milliseconds the clock advances per frame, with a loop that never sleeps (<c>--virtual-time[=MS]</c>, default 16). Zero for the real clock.</summary>
     public uint VirtualStep { get; set; }
     /// <summary>True to print the unknown commands at exit, for tests (<c>--list-unknown</c>).</summary>
@@ -198,6 +200,9 @@ public sealed class ClientOptions
                     break;
                 case "--no-predict":
                     o.NoPredict = true;
+                    break;
+                case "--stock-aim":
+                    o.StockAim = true;
                     break;
                 case "--list-unknown":
                     o.ReportUnknown = true;
