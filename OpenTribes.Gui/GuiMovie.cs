@@ -46,7 +46,25 @@ public sealed class GuiSmacker : GuiActive
         int start = (int)U("palStart"), count = (int)U("palColors");
         for (var i = 0; i < 256; ++i)
             _map[i] = (byte)(i < count ? i + start : i);
-        _picture = new PbmpBitmap { Width = Movie.Width, Height = Movie.Height, Depth = 8, Pixels = new byte[Movie.Width * Movie.Height] };
+        _picture = new PbmpBitmap { Width = Movie.Width, Height = Movie.Height, Depth = 8 };
+        _picture.Pixels = new byte[_picture.Stride * Movie.Height];
+    }
+
+    /// <summary>Converts a packed movie frame to the picture through the color map, one row per bitmap stride.</summary>
+    /// <param name="src">The frame, <paramref name="w"/> by <paramref name="h"/> bytes.</param>
+    /// <param name="w">The frame width.</param>
+    /// <param name="h">The frame height.</param>
+    /// <param name="map">The color translation.</param>
+    /// <param name="picture">The 8-bit picture, at least <paramref name="h"/> rows of its stride.</param>
+    public static void ToPicture(byte[] src, int w, int h, byte[] map, PbmpBitmap picture)
+    {
+        var dst = picture.Pixels;
+        var stride = picture.Stride;
+        for (int y = 0, s = 0, d = 0; y < h; ++y, s += w, d += stride)
+        {
+            for (var x = 0; x < w; ++x)
+                dst[d + x] = map[src[s + x]];
+        }
     }
 
     /// <inheritdoc/>
@@ -106,9 +124,7 @@ public sealed class GuiSmacker : GuiActive
             }
             if (decoded && _picture != null)
             {
-                byte[] src = Movie.Pixels, dst = _picture.Pixels;
-                for (var i = 0; i < src.Length; ++i)
-                    dst[i] = _map[src[i]];
+                ToPicture(Movie.Pixels, Movie.Width, Movie.Height, _map, _picture);
                 _pictureDirty = true;
             }
             return;

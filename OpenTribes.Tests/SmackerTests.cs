@@ -363,3 +363,20 @@ public class SmackerTests
         public void EndScene3D() { }
     }
 }
+
+public class SmackerPictureTests
+{
+    [Fact]
+    public void PictureRowsFollowTheBitmapStrideForOddWidths() // #67
+    {
+        var map = new byte[256];
+        for (var i = 0; i < 256; ++i)
+            map[i] = (byte)(i + 1);
+        byte[] src = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+        var pic = new OpenTribes.Platform.Gfx.PbmpBitmap { Width = 5, Height = 3, Depth = 8 };
+        pic.Pixels = new byte[pic.Stride * 3];
+        OpenTribes.Gui.GuiSmacker.ToPicture(src, 5, 3, map, pic);
+        Assert.Equal(8, pic.Stride);
+        Assert.Equal([2, 3, 4, 5, 6, 0, 0, 0, 7, 8, 9, 10, 11, 0, 0, 0, 12, 13, 14, 15, 16, 0, 0, 0], pic.Pixels);
+    }
+}
