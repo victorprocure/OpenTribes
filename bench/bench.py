@@ -327,12 +327,10 @@ def cmd_compare(a):
                 continue
             x, y = b['pooled'][key], n['pooled'][key]
             change = (y - x) / x * 100 if x else 0.0
-            noise = max(spread(b['runs'], key), spread(n['runs'], key))
-            mark = '  *' if abs(change) > noise and key != 'alloc_kb' else ''
-            if key == 'alloc_kb' and abs(y - x) > 0.05:
-                mark = '  *'
+            noise = max(spread(b['runs'], key), spread(n['runs'], key), 1.0 if key == 'alloc_kb' else 0.0)
+            mark = '  *' if abs(change) > noise else ''
             print(row.format(name, key, '%.3f' % x, '%.3f' % y, '%+.1f%%' % change, '%.1f%%' % noise) + mark)
-    print('* the change is larger than the spread between runs (time) or the allocation per frame changed')
+    print('* the change is larger than the spread between the runs of either side (at least 1% for allocation)')
 
 
 def main():

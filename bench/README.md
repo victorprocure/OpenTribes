@@ -18,9 +18,10 @@ Each scenario runs three times (`--runs`). One scenario runs with `--scenario NA
 | `server-clients` | The server on Broadside in real time with 4 `tribes-netclient` players that spawn, run, turn, jet and fire | the frames that ran a tick, after the first 8 s |
 
 The report gives per run and for all runs together the frame count, the average, p50, p95, p99 and maximum frame
-time in ms, and the average allocation per frame in KB. `compare` marks a time change that is larger than the spread
-between the runs of either side, and any change in allocation per frame. Allocation counts are close to exact, so
-treat an allocation change as real. Treat a time change below the noise floor in `baseline.md` as noise.
+time in ms, and the average allocation per frame in KB. `compare` marks a change that is larger than the spread
+between the runs of either side (for allocation at least 1%). `server-bots` runs on the virtual clock, so its
+allocation repeats to 0.1% and any marked allocation change there is real. The real-time scenarios vary more: see the
+noise floor in `baseline.md`.
 
 ## Frame timing in the programs
 
