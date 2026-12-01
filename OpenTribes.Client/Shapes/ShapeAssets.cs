@@ -36,7 +36,22 @@ public sealed class ShapeAssets : IDisposable
             StringComparer.OrdinalIgnoreCase.GetHashCode(k.Skin), k.Level, k.Keyed);
     }
 
-    private readonly Dictionary<TexKey, TexEntry?> _textures = new(new TexKeyComparer());
+    private readonly record struct BitmapKey(string Name, int Level, bool Keyed);
+
+    private sealed class BitmapKeyComparer : IEqualityComparer<BitmapKey>
+    {
+        public bool Equals(BitmapKey a, BitmapKey b) => a.Level == b.Level && a.Keyed == b.Keyed &&
+            string.Equals(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+        public int GetHashCode(BitmapKey k) => HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(k.Name), k.Level, k.Keyed);
+    }
+
+    /// <summary>The most (map, skin) lookups remembered before the lookup table is cleared. The textures stay in the bitmap table, so a clear only repeats the skin name resolution.</summary>
+    private const int MaxLookups = 4096;
+
+    private readonly Dictionary<TexKey, TexEntry?> _lookups = new(new TexKeyComparer());
+    private readonly Dictionary<BitmapKey, TexEntry?> _textures = new(new BitmapKeyComparer());
+    /// <summary>Gets the number of textures held, one per resolved bitmap, damage level and key mode. For tests.</summary>
+    public int TextureCount => _textures.Count;
     /// <summary>The names of the files that could not be loaded.</summary>
     public HashSet<string> Missing { get; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>The bitmaps of the damage skins (DamageSkinData bmpName).</summary>
@@ -91,9 +106,16 @@ public sealed class ShapeAssets : IDisposable
     public TexEntry? Texture(string map, string skin = "", int damageLevel = 0, bool keyed = false)
     {
         var key = new TexKey(map, skin, damageLevel > 0 ? damageLevel : 0, keyed);
-        if (_textures.TryGetValue(key, out var t))
+        if (_lookups.TryGetValue(key, out var t))
             return t;
         var resolved = skin.Length > 0 ? Skins.Resolve(map, skin, Exists, UseCustomSkins) : map;
+        // Different skin names often resolve to the same bitmap: they share one texture.
+        var bkey = new BitmapKey(resolved, key.Level, keyed);
+        if (_textures.TryGetValue(bkey, out t))
+        {
+            AddLookup(key, t);
+            return t;
+        }
         t = null;
         var bmp = World.Bitmap(resolved);
         if (bmp == null)
@@ -125,8 +147,16 @@ public sealed class ShapeAssets : IDisposable
                 Texture = _dev != null ? World.CreateTexture(_dev, bmp, rgba, false, false, true, keyed) : null,
             };
         }
-        _textures[key] = t;
+        _textures[bkey] = t;
+        AddLookup(key, t);
         return t;
+    }
+
+    private void AddLookup(TexKey key, TexEntry? t)
+    {
+        if (_lookups.Count >= MaxLookups)
+            _lookups.Clear();
+        _lookups[key] = t;
     }
 
     /// <summary>Creates the textures of every bitmap material of a shape under a skin (level 0 damage), so the first frame that draws the shape does not stall on bitmap decoding and texture uploads.</summary>
@@ -156,5 +186,6 @@ public sealed class ShapeAssets : IDisposable
         foreach (var t in _textures.Values)
             t?.Texture?.Dispose();
         _textures.Clear();
+        _lookups.Clear();
     }
 }
