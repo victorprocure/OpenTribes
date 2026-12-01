@@ -80,6 +80,10 @@ public sealed class Connection
 
     /// <summary>The largest datagram in bytes.</summary>
     public const int MaxPacket = 1500;
+
+    /// <summary>The largest packet header in bytes: flag, id bit, sequence, ack, at most 16 ack ranges and the terminator, type and connection id (184 bits).</summary>
+    public const int MaxHeaderBytes = (1 + 1 + 9 + 5 + (16 * 8) + 3 + 5 + 32 + 7) / 8;
+
     /// <summary>The number of silent retries before the connection times out.</summary>
     public const uint MaxRetries = 15;
 
@@ -146,10 +150,10 @@ public sealed class Connection
     /// <param name="payload">The payload.</param>
     /// <param name="nowMs">The current time in milliseconds.</param>
     /// <param name="cookie">A value returned by <see cref="ConnectionEvents.OnNotify"/>, 0 for none.</param>
-    /// <returns>False when 31 packets are already in flight.</returns>
+    /// <returns>False when 31 packets are already in flight, or when the payload cannot fit a packet with the largest header.</returns>
     public bool Send(uint type, ReadOnlySpan<byte> payload, uint nowMs, uint cookie = 0)
     {
-        if (((_lastSentSeq + 1) & 31) == _oldestUnacked)
+        if (((_lastSentSeq + 1) & 31) == _oldestUnacked || payload.Length > MaxPacket - MaxHeaderBytes)
             return false;
         Transmit(type, payload, nowMs, cookie);
         return true;

@@ -479,4 +479,16 @@ public class ConnectionTests
             ++cases;
         }
     }
+
+    [Fact]
+    public void SendRefusesAPayloadTooLargeForAPacketWithoutTakingASequence() // #51
+    {
+        var ev = new Recorder();
+        var sink = new Sink();
+        var c = new Connection(Peer, ClientId, ev, sink.Fn(), 0);
+        Assert.False(c.Send(Connection.Data, new byte[Connection.MaxPacket], 0));
+        Assert.Empty(sink.Sent);
+        Assert.True(c.Send(Connection.Data, new byte[Connection.MaxPacket - Connection.MaxHeaderBytes], 0));
+        Assert.Equal(1u, sink.Last().Seq);
+    }
 }
