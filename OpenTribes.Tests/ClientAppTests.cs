@@ -76,6 +76,27 @@ public sealed class ClientAppTests : IDisposable
         Assert.NotNull(_app!.Game);
     }
 
+    [Fact]
+    public void DemoPlaybackRunsInRealTimeAtHighFrameRates() // #56
+    {
+        Boot();
+        Directory.CreateDirectory(Path.Combine(_root, "recordings"));
+        var f = new List<byte>();
+        f.AddRange(BitConverter.GetBytes(2052u));
+        f.AddRange(BitConverter.GetBytes(2048u));
+        f.AddRange(BitConverter.GetBytes(100000u));
+        f.AddRange([0xff, 1, 0, 0]);                 // one packet record far in the future keeps the demo playing
+        File.WriteAllBytes(Path.Combine(_root, "recordings", "long.rec"), [.. f]);
+        Assert.Equal("True", Eval("playDemo(\"long.rec\");"));
+        var game = _app!.Game!;
+        var start = game.Demo!.ClockMs;
+        var moves = new OpenTribes.Client.App.MoveBuilder();
+        for (uint now = 1000; now <= 2000; now += 7)  // about 143 frames per second for one second
+            game.Frame(now, moves);
+        var played = game.Demo.ClockMs - start;
+        Assert.InRange(played, 990, 1032);
+    }
+
     // ---- quit ----
 
     [Fact]

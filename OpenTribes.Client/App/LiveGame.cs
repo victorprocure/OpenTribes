@@ -251,7 +251,13 @@ public sealed class LiveGame : IDisposable
                 _app.Interp.Evaluate("schedule(\"onPlaybackFinished();\", 0);");
             }
             else if (!Demo.Finished)
-                Demo.StepTo(Demo.ClockMs + (now - prev));
+            {
+                // The demo clock runs in real time; StepTo plays whole 32 ms frames up to it (client-net.md 5.4: a record plays once now - base reaches its time).
+                if (_demoMs < 0)
+                    _demoMs = Demo.ClockMs;
+                _demoMs += now - prev;
+                Demo.StepTo(_demoMs);
+            }
         }
         else if (Net != null)
         {
@@ -292,6 +298,9 @@ public sealed class LiveGame : IDisposable
             }
         }
     }
+
+    // The real-time demo clock in milliseconds, -1 until the first played frame.
+    private double _demoMs = -1;
 
     private readonly List<DecodedPacket> _queued = [];
 
