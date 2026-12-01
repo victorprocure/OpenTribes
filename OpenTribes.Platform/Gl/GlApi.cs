@@ -76,6 +76,8 @@ public sealed unsafe class GlApi
     public delegate* unmanaged[Cdecl]<uint, uint, void> BindTexturePtr { get; }
     /// <summary>The glTexImage2D entry point.</summary>
     public delegate* unmanaged[Cdecl]<uint, int, int, int, int, int, uint, uint, void*, void> TexImage2DPtr { get; }
+    /// <summary>The glTexSubImage2D entry point.</summary>
+    public delegate* unmanaged[Cdecl]<uint, int, int, int, int, int, uint, uint, void*, void> TexSubImage2DPtr { get; }
     /// <summary>The glTexParameteri entry point.</summary>
     public delegate* unmanaged[Cdecl]<uint, uint, int, void> TexParameteriPtr { get; }
     /// <summary>The glActiveTexture entry point.</summary>
@@ -205,6 +207,7 @@ public sealed unsafe class GlApi
         DeleteTexturesPtr = (delegate* unmanaged[Cdecl]<int, uint*, void>)Load("glDeleteTextures");
         BindTexturePtr = (delegate* unmanaged[Cdecl]<uint, uint, void>)Load("glBindTexture");
         TexImage2DPtr = (delegate* unmanaged[Cdecl]<uint, int, int, int, int, int, uint, uint, void*, void>)Load("glTexImage2D");
+        TexSubImage2DPtr = (delegate* unmanaged[Cdecl]<uint, int, int, int, int, int, uint, uint, void*, void>)Load("glTexSubImage2D");
         TexParameteriPtr = (delegate* unmanaged[Cdecl]<uint, uint, int, void>)Load("glTexParameteri");
         ActiveTexturePtr = (delegate* unmanaged[Cdecl]<uint, void>)Load("glActiveTexture");
         ReadPixelsPtr = (delegate* unmanaged[Cdecl]<int, int, int, int, uint, uint, void*, void>)Load("glReadPixels");

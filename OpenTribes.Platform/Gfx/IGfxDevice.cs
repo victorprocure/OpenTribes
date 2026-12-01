@@ -131,6 +131,11 @@ public interface IGfxDevice : IDisposable
     /// <returns>The texture.</returns>
     public IGfxTexture CreateTexture3D(ReadOnlySpan<byte> rgba, int width, int height, TextureOptions options, IReadOnlyList<byte[]> mipLevels) =>
         CreateTexture3D(rgba, width, height, options);
+    /// <summary>Replaces the pixels of a texture made by <see cref="CreateTexture3D(ReadOnlySpan{byte}, int, int, TextureOptions)"/> without mipmaps, keeping its size and options.</summary>
+    /// <param name="texture">The texture.</param>
+    /// <param name="rgba">The RGBA8 pixels, at least width x height x 4 bytes.</param>
+    /// <returns>False when the device cannot update the texture: the caller then makes a new one.</returns>
+    public bool UpdateTexture3D(IGfxTexture texture, ReadOnlySpan<byte> rgba) => false;
     /// <summary>Starts a 3D scene and clears the depth buffer.</summary>
     /// <param name="camera">The camera.</param>
     /// <param name="hazeR">The haze red.</param>

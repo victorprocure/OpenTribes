@@ -185,6 +185,19 @@ void main() {
         return new Texture3D { Name = name, Width = width, Height = height, Gl = Api };
     }
 
+    /// <inheritdoc/>
+    public bool UpdateTexture3D(IGfxTexture texture, ReadOnlySpan<byte> rgba)
+    {
+        if (texture is not Texture3D t || t.Name == 0 || rgba.Length < t.Width * t.Height * 4)
+            return false;
+        Api.ActiveTexturePtr(GlApi.Texture0);
+        Api.BindTexturePtr(GlApi.Texture2D, t.Name);
+        Api.PixelStoreiPtr(GlApi.UnpackAlignment, 1);
+        fixed (byte* p = rgba)
+            Api.TexSubImage2DPtr(GlApi.Texture2D, 0, 0, 0, t.Width, t.Height, GlApi.Rgba, GlApi.UnsignedByte, p);
+        return true;
+    }
+
     private GfxRect? _viewport3D;
 
     /// <inheritdoc/>

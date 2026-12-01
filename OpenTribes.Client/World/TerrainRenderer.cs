@@ -216,7 +216,7 @@ public sealed class TerrainRenderer : IDisposable
         LastTriangles = mesh.TriangleCount;
         // The stock sort of the emitted squares (compare function 0057642c): level 0 first, by material, then the coarser
         // squares (the atlas here). With 16 bit depth the later draw wins a tie.
-        var tiles = mesh.Tiles.Count > 0 ? CreateTileAtlas(mesh) : null;
+        var tiles = mesh.Tiles.Count > 0 ? TileAtlas(mesh) : null;
         foreach (var mat in mesh.ByMaterial.Keys.Union(mesh.DynByMaterial.Keys).OrderBy(k => k))
         {
             if (mesh.ByMaterial.TryGetValue(mat, out var list) && list.Count > 0)
@@ -228,16 +228,24 @@ public sealed class TerrainRenderer : IDisposable
             _dev.Draw3D(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(mesh.Atlas), new DrawState3D(_atlas, _light));
         if (tiles != null && mesh.DynAtlas.Count > 0)
             _dev.Draw3D(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(mesh.DynAtlas), new DrawState3D(_atlas, tiles));
-        tiles?.Dispose();
     }
 
+    // The texture of the frame's private light maps and its pixels, kept from frame to frame.
+    private IGfxTexture? _tiles;
+    private byte[] _tilesRgba = [];
+
     // The private light maps of the frame in one texture: the nibbles read back as n * 17 like the static light map (2.9). The
-    // vertices of the lit squares hold texel coordinates until here.
-    private IGfxTexture CreateTileAtlas(TerrainMesh mesh)
+    // vertices of the lit squares hold texel coordinates until here. The texture is updated in place while its height stays,
+    // and made again when it changes.
+    private IGfxTexture TileAtlas(TerrainMesh mesh)
     {
         const int ts = TerrainMesh.TileSize, per = TerrainMesh.TilesPerRow, w = TerrainMesh.TileAtlasWidth;
         var h = (mesh.Tiles.Count + per - 1) / per * ts;
-        var rgba = new byte[w * h * 4];
+        if (_tilesRgba.Length != w * h * 4)
+            _tilesRgba = new byte[w * h * 4];
+        else
+            Array.Clear(_tilesRgba);
+        var rgba = _tilesRgba;
         for (var i = 0; i < mesh.Tiles.Count; ++i)
             for (var j = 0; j < ts; ++j)
                 for (var k = 0; k < ts; ++k)
@@ -261,7 +269,11 @@ public sealed class TerrainRenderer : IDisposable
         Normalise(mesh.DynAtlas);
         foreach (var l in mesh.DynByMaterial.Values)
             Normalise(l);
-        return _dev.CreateTexture3D(rgba, w, h, new TextureOptions(false, false, true));
+        if (_tiles != null && _tiles.Height == h && _dev.UpdateTexture3D(_tiles, rgba))
+            return _tiles;
+        _tiles?.Dispose();
+        _tiles = _dev.CreateTexture3D(rgba, w, h, new TextureOptions(false, false, true));
+        return _tiles;
     }
 
     /// <summary>Reads the static light map value under a world point.</summary>
@@ -281,5 +293,7 @@ public sealed class TerrainRenderer : IDisposable
             t?.Dispose();
         _atlas?.Dispose();
         _light?.Dispose();
+        _tiles?.Dispose();
+        _tiles = null;
     }
 }
