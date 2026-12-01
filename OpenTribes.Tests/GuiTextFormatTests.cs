@@ -153,4 +153,42 @@ public sealed class GuiTextFormatTests
         Assert.False(l.Valid);
         Assert.Empty(l.Pieces);
     }
+
+    [Fact]
+    public void AVariableThatHoldsItsOwnTagEnds() // #89
+    {
+        var l = Layout("<vx>", 400, vars: n => n == "x" ? "a<vx>" : "");
+        Assert.Equal(new string('a', GuiTextFormat.MaxSubstitutions), string.Concat(l.Pieces.Select(p => p.Text)));
+        var nested = Layout("<va>", 400, vars: n => n == "a" ? "<vb>" : n == "b" ? "B" : "");
+        Assert.Equal("B", string.Concat(nested.Pieces.Select(p => p.Text)));
+    }
+
+    [Theory]
+    [InlineData(30, 30)]   // a float that ends on a line lands on it
+    [InlineData(35, 40)]   // otherwise on the first line below it
+    public void ANewParagraphDropsBelowTheFloatsLineByLine(int height, int y) // #89
+    {
+        var bmps = new Dictionary<string, PbmpBitmap> { ["a.bmp"] = Bmp(20, height) };
+        var l = Layout("<B0,0:a.bmp><n>after", 400, n => bmps.GetValueOrDefault(n));
+        var after = Assert.Single(l.Pieces);
+        Assert.Equal((0, y), (after.X, after.Y));
+    }
+
+    [Fact]
+    public async Task ANewParagraphBelowAFarFloatEnds() // #89
+    {
+        var bmps = new Dictionary<string, PbmpBitmap> { ["a.bmp"] = Bmp(20, 10) };
+        var work = Task.Run(() => Layout("<B0,1000000000:a.bmp><n>after", 400, n => bmps.GetValueOrDefault(n)));
+        Assert.Same(work, await Task.WhenAny(work, Task.Delay(TimeSpan.FromSeconds(10))));
+        Assert.True(Assert.Single((await work).Pieces).Y >= 2000000000);
+    }
+
+    [Fact]
+    public void ATabWithAZeroWidthSpaceEnds() // #89
+    {
+        var f = new PftFont?[GuiTextFormat.FontCount];
+        f[0] = new PftFont { Flags = PftFont.FlagFixedWidth, GlyphCellWidth = 0, CellHeight = 10 };
+        var l = GuiTextFormat.Layout("\tx", 400, f, _ => null);
+        Assert.True(l.Valid);
+    }
 }

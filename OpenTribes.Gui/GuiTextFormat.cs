@@ -22,6 +22,11 @@ public sealed class GuiTextFormat
     public const int FontCount = 10;
     /// <summary>The maximum number of bitmaps in a layout.</summary>
     public const int MaxBitmaps = 8;
+    /// <summary>The most <c>&lt;v&gt;</c> substitutions in one layout.</summary>
+    /// <remarks>A deliberate departure from stock for safety. Stock (005370b8, case 'V') lays the substituted value out again, so a value that holds its own tag never ends. Past this count a tag is dropped.</remarks>
+    public const int MaxSubstitutions = 256;
+    /// <summary>The longest text a <c>&lt;v&gt;</c> substitution may produce. A longer result drops the tag instead.</summary>
+    public const int MaxSubstitutedLength = 65536;
 
     /// <summary>The font file of each table entry, as the objective page loads them.</summary>
     public static readonly string[] ObjectiveFonts =
@@ -77,7 +82,7 @@ public sealed class GuiTextFormat
     private readonly Func<string, PbmpBitmap?> _bitmaps;
     private readonly Func<string, string> _variable;
     private readonly int _width;
-    private int _font, _just, _x, _y, _left, _right, _leftBase, _rightBase, _leftFloat = -1, _rightFloat = -1, _unit, _minWidth;
+    private int _font, _just, _x, _y, _left, _right, _leftBase, _rightBase, _leftFloat = -1, _rightFloat = -1, _unit, _minWidth, _substitutions;
 
     private GuiTextFormat(PftFont?[] fonts, Func<string, PbmpBitmap?> bitmaps, Func<string, string> variable, int width)
     {
@@ -128,6 +133,26 @@ public sealed class GuiTextFormat
         _x = _left;
     }
 
+    // Starts new lines until both floats are passed. It lands on the same line as calling NewLine until FloatsClear, in one step:
+    // a float far below (a large bitmap offset) would otherwise take one call per line.
+    private void SkipFloats()
+    {
+        if (FloatsClear())
+            return;
+        var step = (int)(_spacing * 0.5 * LineHeight(Font));
+        if (step <= 0)
+        {
+            // Stock never ends here: the line does not move. The cursor goes to the bottom of the floats instead.
+            _y = Math.Max(_leftFloat, _rightFloat);
+            NewLine();
+            return;
+        }
+        var target = Math.Max(_leftFloat > 0 && _y < _leftFloat ? _leftFloat : _y, _rightFloat > 0 && _y < _rightFloat ? _rightFloat : _y);
+        var lines = ((long)target - _y + step - 1) / step;
+        _y = (int)Math.Min(int.MaxValue, _y + ((lines - 1) * step));
+        NewLine();
+    }
+
     private bool FloatsClear() => !(_leftFloat > 0 && _y < _leftFloat) && !(_rightFloat > 0 && _y < _rightFloat);
 
     private void Run(string text)
@@ -158,10 +183,14 @@ public sealed class GuiTextFormat
                 {
                     if (j == start)
                     {
-                        var stop = _left;
-                        while (stop <= _x)
-                            stop += tab;
-                        _x = stop;
+                        // A font whose space has no width gives no tab stops: stock loops here without end, the tab is skipped instead.
+                        if (tab > 0)
+                        {
+                            var stop = _left;
+                            while (stop <= _x)
+                                stop += tab;
+                            _x = stop;
+                        }
                         ++start;
                         ++j;
                     }
@@ -274,8 +303,7 @@ public sealed class GuiTextFormat
             case 'n':
                 if (_left < _x)
                     NewLine();
-                while (!FloatsClear())
-                    NewLine();
+                SkipFloats();
                 _x = _left;
                 break;
             case 's':
@@ -285,6 +313,8 @@ public sealed class GuiTextFormat
             {
                 // the variable's text replaces the tag in the text still to be laid out
                 var value = arg.Length > 0 ? _variable(arg) : "";
+                if (++_substitutions > MaxSubstitutions || (long)text.Length - (tag.Length + 2) + value.Length > MaxSubstitutedLength)
+                    value = "";
                 text = text[..(start - (tag.Length + 2))] + value + text[start..];
                 j = start -= tag.Length + 2;
                 break;
