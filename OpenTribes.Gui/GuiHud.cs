@@ -959,17 +959,7 @@ public sealed class GuiChatDisplay : GuiHud
             HudFrame.Bracket(p, x, y, 4, y + H - 1);
             HudFrame.Bracket(p, x + W - 1, y, -4, y + H - 1);
         }
-        var lines = new List<(string Text, PftFont Font)>();
         var low = Canvas != null && (Canvas.Width < 512 || Canvas.Height < 384);
-        foreach (var (text, tag) in Host.Chat)
-        {
-            var f = Host.FontByName(FontName(tag, low)) ?? Host.FontByName("sf_white_10.pft");
-            if (f == null)
-                continue;
-            // The chat display draws the message as plain text: the wrap routine [004a55c0] and the draw [004a633c] read no markup.
-            foreach (var l in GuiTextWrap.Wrap(f, text, W - (2 * InsetX)))
-                lines.Add((l, f));
-        }
         // The command line takes the bottom of the display (one line of the count) while the local player holds a command.
         var cmdLines = new List<string>();
         PftFont? cmdFont = null;
@@ -982,13 +972,26 @@ public sealed class GuiChatDisplay : GuiHud
                 cmdLines.AddRange(GuiTextWrap.Wrap(cmdFont, Host.CommandText, W - (2 * InsetX)).Take(1));
             n = Math.Max(0, n - 1);
         }
-        var start = Math.Max(0, lines.Count - n);
+        // The last n wrapped lines of the history, newest message first: older messages are not wrapped.
+        var lines = new List<(string Text, PftFont Font)>(n);
+        for (var m = Host.Chat.Count - 1; m >= 0 && lines.Count < n; --m)
+        {
+            var (text, tag) = Host.Chat[m];
+            var f = Host.FontByName(FontName(tag, low)) ?? Host.FontByName("sf_white_10.pft");
+            if (f == null)
+                continue;
+            // The chat display draws the message as plain text: the wrap routine [004a55c0] and the draw [004a633c] read no markup.
+            var wrapped = GuiTextWrap.Wrap(f, text, W - (2 * InsetX));
+            for (var j = wrapped.Count - 1; j >= 0 && lines.Count < n; --j)
+                lines.Add((wrapped[j], f));
+        }
+        lines.Reverse();
         var ty = y + H - BottomInset;
         if (cmdFont != null)
             ty -= GuiPaint.FontHeight(cmdFont);
-        for (var i = start; i < lines.Count; ++i)
+        for (var i = 0; i < lines.Count; ++i)
             ty -= GuiPaint.FontHeight(lines[i].Font);
-        for (var i = start; i < lines.Count; ++i)
+        for (var i = 0; i < lines.Count; ++i)
         {
             p.Text(lines[i].Font, x + InsetX + IndentX, ty, lines[i].Text);
             ty += GuiPaint.FontHeight(lines[i].Font);
@@ -1006,6 +1009,26 @@ public sealed class GuiChatDisplay : GuiHud
 /// <remarks>The box is the parent's width less 70 (low resolution 30) wide at x 35 (15), as high as the wrapped text plus 8, and sits by the message type: 0 vertically centred, 1 35 (15) above the bottom, 2 35 (15) below the top. The text is wrapped to the box less 4 and drawn 2 pixels inside with the fonts f0, f1 and f2 of the control (sf_orange214_10, sf_orange255_10, sf_white_9b, low resolution sf_orange_6, sf_yellow_6, sf_white_6) by the TextFormat layout (docs/gui.md 3.3.1).</remarks>
 public sealed class GuiCenterPrint : GuiControl
 {
+    // The last layout, with what it was made from: the text, the width, the fonts and the value of every variable it read.
+    private GuiTextFormat? _layout;
+    private string? _layoutText;
+    private int _layoutWidth;
+    private readonly PftFont?[] _layoutFonts = new PftFont?[GuiTextFormat.FontCount];
+    private readonly List<(string Name, string Value)> _layoutVars = [];
+
+    private bool LayoutCurrent(string text, int width, PftFont?[] fonts)
+    {
+        if (_layout == null || text != _layoutText || width != _layoutWidth)
+            return false;
+        for (var i = 0; i < fonts.Length; ++i)
+            if (!ReferenceEquals(fonts[i], _layoutFonts[i]))
+                return false;
+        foreach (var (name, value) in _layoutVars)
+            if (Host!.GetVar("$" + name) != value)
+                return false;
+        return true;
+    }
+
     /// <inheritdoc/>
     public override void Render(GuiPaint p, int ox, int oy)
     {
@@ -1024,7 +1047,21 @@ public sealed class GuiCenterPrint : GuiControl
         var w = pw - (low ? 30 : 70);
         // The prepare handler [code 00488f80] lays the message out at the box width less 4 with the TextFormat routine [005370b8];
         // the box is the layout height + 8 high and the layout is drawn 2 pixels inside it [draw 00489108].
-        var layout = GuiTextFormat.Layout(Host.CenterText, w - 4, fonts, Host.BitmapByName, n => Host.GetVar("$" + n));
+        // The layout is made again only when its text, width, fonts or a variable it read changed, so it matches a new layout each frame.
+        if (!LayoutCurrent(Host.CenterText, w - 4, fonts))
+        {
+            _layoutVars.Clear();
+            var host = Host;
+            _layout = GuiTextFormat.Layout(host.CenterText, w - 4, fonts, host.BitmapByName, n =>
+            {
+                var v = host.GetVar("$" + n);
+                _layoutVars.Add((n, v));
+                return v;
+            });
+            (_layoutText, _layoutWidth) = (host.CenterText, w - 4);
+            fonts.CopyTo(_layoutFonts, 0);
+        }
+        var layout = _layout!;
         var h = layout.Height + 8;
         var bx = low ? 15 : 35;
         var by = Host.CenterType == 0 ? (ph - h) / 2 : Host.CenterType == 1 ? ph - h - (low ? 15 : 35) : (low ? 15 : 35);
