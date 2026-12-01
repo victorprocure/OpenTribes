@@ -285,7 +285,47 @@ public sealed class InteriorRenderer : IDisposable
     }
 
     // One surface of one instance, already in world space with haze 0: the fan triangles and the batch key (material index).
-    internal readonly record struct SurfaceMesh(Vertex3D[] Triangles, int Key, IGfxTexture? Texture);
+    internal readonly record struct SurfaceMesh(Vertex3D[] Triangles, int Key, IGfxTexture? Texture, float[] Bounds);
+
+    // The box of a surface's vertices, min x y z then max x y z, widened by 1 cm so a probe hit on its edge is never cut.
+    private static float[] SurfaceBounds(Vertex3D[] verts)
+    {
+        float[] b = [float.MaxValue, float.MaxValue, float.MaxValue, float.MinValue, float.MinValue, float.MinValue];
+        foreach (var v in verts)
+        {
+            b[0] = Math.Min(b[0], v.X);
+            b[1] = Math.Min(b[1], v.Y);
+            b[2] = Math.Min(b[2], v.Z);
+            b[3] = Math.Max(b[3], v.X);
+            b[4] = Math.Max(b[4], v.Y);
+            b[5] = Math.Max(b[5], v.Z);
+        }
+        for (var i = 0; i < 3; ++i)
+        {
+            b[i] -= 0.01f;
+            b[i + 3] += 0.01f;
+        }
+        return b;
+    }
+
+    // True when start + t * dir for 0 <= t <= tmax can pass through the box (slab test).
+    private static bool SegmentMayHit(float[] b, double sx, double sy, double sz, double dx, double dy, double dz, double tmax)
+    {
+        double t0 = 0, t1 = tmax;
+        return Slab(b[0], b[3], sx, dx, ref t0, ref t1) && Slab(b[1], b[4], sy, dy, ref t0, ref t1) && Slab(b[2], b[5], sz, dz, ref t0, ref t1);
+
+        static bool Slab(double lo, double hi, double s, double d, ref double t0, ref double t1)
+        {
+            if (Math.Abs(d) < 1e-12)
+                return s >= lo && s <= hi;
+            double ta = (lo - s) / d, tb = (hi - s) / d;
+            if (ta > tb)
+                (ta, tb) = (tb, ta);
+            t0 = Math.Max(t0, ta);
+            t1 = Math.Min(t1, tb);
+            return t0 <= t1;
+        }
+    }
 
     // Draw scratch kept between frames: the vertices of the current run of surfaces with one material.
     private readonly List<Vertex3D> _batch = [];
@@ -692,11 +732,27 @@ public sealed class InteriorRenderer : IDisposable
             foreach (var s in lod.RunSurfaces)
                 maps[s] = (ushort[]?)lod.BaseMaps[s]?.Clone();
             ApplyLights(lod, maps, lod.RunSurfaces, step, inst.RandomState, inst.RandomColor);
-            found = new LightAtlas { Key = key, Rgba = (byte[])lod.Atlases[0].Rgba.Clone() };
+            // With 12 atlases kept, one no instance used for a while or still holds for the probe (never the first) is taken for the new state: its pixels differ
+            // from the first atlas only on the running surfaces, which are all written again, and its texture is updated in place.
+            LightAtlas? spare = null;
+            if (lod.Atlases.Count >= 12)
+                for (var i = lod.Atlases.Count - 1; i > 0; --i)
+                    if (lod.Atlases[i].UsedFrame < _frame - 1 && !HeldForProbe(lod.Atlases[i]))
+                    {
+                        spare = lod.Atlases[i];
+                        lod.Atlases.RemoveAt(i);
+                        break;
+                    }
+            found = spare ?? new LightAtlas { Rgba = (byte[])lod.Atlases[0].Rgba.Clone() };
+            found.Key = key;
             foreach (var s in lod.RunSurfaces)
                 if (maps[s] != null)
                     WriteSurface(lod, found.Rgba, s, maps[s]!);
-            found.Texture = _dev.CreateTexture3D(found.Rgba, lod.AtlasW, lod.AtlasH, new TextureOptions(false, false, true));
+            if (found.Texture == null || !_dev.UpdateTexture3D(found.Texture, found.Rgba))
+            {
+                found.Texture?.Dispose();
+                found.Texture = _dev.CreateTexture3D(found.Rgba, lod.AtlasW, lod.AtlasH, new TextureOptions(false, false, true));
+            }
             // drop the atlases no instance used for a while (never the first)
             for (var i = lod.Atlases.Count - 1; i > 0 && lod.Atlases.Count > 12; --i)
                 if (lod.Atlases[i].UsedFrame < _frame - 1)
@@ -708,6 +764,15 @@ public sealed class InteriorRenderer : IDisposable
         }
         found.UsedFrame = _frame;
         return found;
+    }
+
+    // True when an instance still has the atlas as its drawn atlas, which the probe reads.
+    private bool HeldForProbe(LightAtlas atlas)
+    {
+        foreach (var x in Instances)
+            if (x.DrawnAtlas == atlas)
+                return true;
+        return false;
     }
 
     private IGfxTexture? MaterialTexture(string? name)
@@ -1128,7 +1193,7 @@ public sealed class InteriorRenderer : IDisposable
                 tris[n++] = verts[k];
                 tris[n++] = verts[k + 1];
             }
-            meshes[s] = new SurfaceMesh(tris, mat, tex);
+            meshes[s] = new SurfaceMesh(tris, mat, tex, SurfaceBounds(verts));
         }
         return meshes;
     }
@@ -1267,7 +1332,8 @@ public sealed class InteriorRenderer : IDisposable
             foreach (var mesh in meshes)
             {
                 var tr = mesh.Triangles;
-                if (tr == null)
+                // A surface whose box the ray misses has no hit: the triangle test below would reject each triangle.
+                if (tr == null || !SegmentMayHit(mesh.Bounds, sx, sy, sz, dx, dy, dz, Math.Min(length, t)))
                     continue;
                 for (var i = 0; i + 2 < tr.Length; i += 3)
                 {
