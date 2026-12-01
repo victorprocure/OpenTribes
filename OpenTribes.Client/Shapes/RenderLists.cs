@@ -7,6 +7,10 @@ public sealed class DrawBatch
 {
     /// <summary>The vertices.</summary>
     public Vertex3D[] Vertices { get; set; } = [];
+    /// <summary>The number of vertices to draw from the start of <see cref="Vertices"/>, or -1 for all of them.</summary>
+    public int Count { get; set; } = -1;
+    /// <summary>Gets the vertices that draw.</summary>
+    public ReadOnlySpan<Vertex3D> Drawn => Count < 0 ? Vertices : Vertices.AsSpan(0, Count);
     /// <summary>The draw state.</summary>
     public DrawState3D State { get; set; }
 }
@@ -103,7 +107,7 @@ public sealed class RenderLists
             img.Drawn = true;
             foreach (var b in img.Batches)
             {
-                dev.Draw3D(b.Vertices, b.State);
+                dev.Draw3D(b.Drawn, b.State);
                 ++n;
             }
         }
@@ -122,7 +126,7 @@ public sealed class RenderLists
                 continue;
             foreach (var b in img.Batches)
             {
-                dev.Draw3D(b.Vertices, b.State);
+                dev.Draw3D(b.Drawn, b.State);
                 ++n;
             }
         }

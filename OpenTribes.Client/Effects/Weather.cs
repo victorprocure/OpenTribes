@@ -18,6 +18,9 @@ public sealed class WeatherEffect
     public bool Rain { get; set; }
     /// <summary>True while the ghost suspends its rendering.</summary>
     public bool Suspended { get; set; }
+
+    // The vertices of the last frame, six per particle, allocated once for the most rain particles and reused every frame.
+    private Vertex3D[]? _verts;
     /// <summary>The most rain particles (004419b8).</summary>
     public const int MaxRain = 2048;
     /// <summary>The most snow particles (004419b8).</summary>
@@ -81,7 +84,8 @@ public sealed class WeatherEffect
             return;
         var n = Count(Intensity, Rain);
         double fall = Rain ? RainFall : SnowFall, drift = Rain ? 2 : 1, side = 2 * Radius;
-        var v = new List<Vertex3D>(n * 6);
+        var v = _verts ??= new Vertex3D[MaxRain * 6];
+        var count = 0;
         var cam = ctx.Camera;
         var f = cam.Forward;
         var r = cam.Right;
@@ -99,18 +103,18 @@ public sealed class WeatherEffect
                 var (tip, left, end, right) = Streak((x, y, z), WindX, WindY, (f.x, f.y, f.z));
                 static Vertex3D V((double x, double y, double z) p) => new((float)p.x, (float)p.y, (float)p.z, 0, 0, 0, 0, 0, RainShade, RainShade, RainShade, RainAlpha);
                 Vertex3D t = V(tip), a = V(left), e = V(end), b = V(right);
-                v.Add(t);
-                v.Add(a);
-                v.Add(e);
-                v.Add(t);
-                v.Add(e);
-                v.Add(b);
+                v[count++] = t;
+                v[count++] = a;
+                v[count++] = e;
+                v[count++] = t;
+                v[count++] = e;
+                v[count++] = b;
             }
             else
-                Quad(v, x, y, z, r.x * 0.04, r.y * 0.04, 0, 0, 0, 0.05, 0.9f);
+                Quad(v, ref count, x, y, z, r.x * 0.04, r.y * 0.04, 0, 0, 0, 0.05, 0.9f);
         }
         var img = new RenderImage { Category = 1, SortKey = 0.5, Label = "weather" };
-        img.Batches.Add(new DrawBatch { Vertices = [.. v], State = new DrawState3D(null, null, true, 0, true, false, BlendMode.Translucent) });
+        img.Batches.Add(new DrawBatch { Vertices = v, Count = count, State = new DrawState3D(null, null, true, 0, true, false, BlendMode.Translucent) });
         ctx.Lists.Add(img);
     }
 
@@ -123,16 +127,16 @@ public sealed class WeatherEffect
         return center - Radius + d;
     }
 
-    private static void Quad(List<Vertex3D> v, double x, double y, double z, double rx, double ry, double rz, double ux, double uy, double uz, float a)
+    private static void Quad(Vertex3D[] v, ref int count, double x, double y, double z, double rx, double ry, double rz, double ux, double uy, double uz, float a)
     {
         Vertex3D V(double sx, double sz) => new((float)(x + (rx * sx)), (float)(y + (ry * sx)), (float)(z + (sz * uz) + (rz * sx)), 0, 0, 0, 0, 0, 1, 1, 1, a);
         var h = uz <= 0.06 ? 0.05 : uz;
-        v.Add(V(-1, 0));
-        v.Add(V(1, 0));
-        v.Add(V(1, h / Math.Max(uz, 1e-6)));
-        v.Add(V(-1, 0));
-        v.Add(V(1, h / Math.Max(uz, 1e-6)));
-        v.Add(V(-1, h / Math.Max(uz, 1e-6)));
+        v[count++] = V(-1, 0);
+        v[count++] = V(1, 0);
+        v[count++] = V(1, h / Math.Max(uz, 1e-6));
+        v[count++] = V(-1, 0);
+        v[count++] = V(1, h / Math.Max(uz, 1e-6));
+        v[count++] = V(-1, h / Math.Max(uz, 1e-6));
         _ = ux;
         _ = uy;
     }
