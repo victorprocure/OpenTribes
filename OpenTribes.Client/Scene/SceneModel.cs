@@ -198,6 +198,18 @@ public sealed class SceneModel
         return Assets.Shape(name) is { } sh ? new RenderInstance(sh) : null;
     }
 
+    /// <summary>The most explosion effects alive at once.</summary>
+    public const int MaxLiveExplosions = 512;
+
+    private int LiveExplosions()
+    {
+        var n = 0;
+        foreach (var e in Effects)
+            if (e is ExplosionEffect)
+                ++n;
+        return n;
+    }
+
     /// <summary>Spawns the explosion of a datablock and plays its sound.</summary>
     /// <param name="index">The explosion datablock index.</param>
     /// <param name="x">The x position.</param>
@@ -206,6 +218,7 @@ public sealed class SceneModel
     /// <param name="ax">The surface axis x.</param>
     /// <param name="ay">The surface axis y.</param>
     /// <param name="az">The surface axis z.</param>
+    /// <remarks>It plays the sound but adds no effect while <see cref="MaxLiveExplosions"/> explosions are live. A deliberate departure for a server-supplied value: the stock explosion manager has no limit, and no real mission has this many explosions alive at once.</remarks>
     public void SpawnExplosion(int index, double x, double y, double z, double ax, double ay, double az)
     {
         var db = Db.Block(20, index);
@@ -216,7 +229,7 @@ public sealed class SceneModel
         if (name.EndsWith(".dts", StringComparison.OrdinalIgnoreCase))
             name = name[..^4];
         var sh = Assets.Shape(name);
-        if (sh == null)
+        if (sh == null || LiveExplosions() >= MaxLiveExplosions)
             return;
         Effects.Add(new ExplosionEffect(sh, db, x, y, z, ax, ay, az, Rng));
         ++ExplosionsSpawned;

@@ -291,6 +291,19 @@ public sealed class GuiCanvas
     private bool _lastClickLeft;
     private readonly Dictionary<GuiControl, string> _varSeen = [];
 
+    /// <summary>Gets the number of controls whose console variable value the canvas remembers. For tests.</summary>
+    public int TrackedVariableCount => _varSeen.Count;
+
+    /// <summary>Drops the remembered variable values of a closed tree. A retained content keeps its values, so reopening it does not report an unchanged variable again.</summary>
+    private void ForgetVariables(GuiControl root)
+    {
+        if (_varSeen.Count == 0)
+            return;
+        _varSeen.Remove(root);
+        foreach (var c in root.Descendants())
+            _varSeen.Remove(c);
+    }
+
     /// <summary>Creates a canvas.</summary>
     /// <param name="host">The GUI host.</param>
     /// <param name="width">The width in pixels.</param>
@@ -430,6 +443,8 @@ public sealed class GuiCanvas
             // stays in the object manager and a lookup by name still finds it [code 00533fdc, 0040dbfc].
             if (!old.DeleteOnLose && !string.IsNullOrEmpty(old.Name))
                 Retained[old.Name] = old;
+            else
+                ForgetVariables(old);
         }
         if (del != null)
         {
@@ -488,6 +503,7 @@ public sealed class GuiCanvas
         }
         Stack.RemoveAt(Stack.Count - 1);
         dlg.CloseTree();
+        ForgetVariables(dlg);
         dlg.SetCanvas(null);
         if (!force)
             AfterStackChange();

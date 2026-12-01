@@ -53,6 +53,10 @@ public readonly record struct LightCurve(double TimeScale, double Duration, doub
 /// <remarks>docs/shapes-render.md 4.3. Created by a projectile explode update, ShapeBase_explode and debris.</remarks>
 public sealed class ExplosionEffect : IEffect
 {
+    /// <summary>The longest life of an explosion in milliseconds.</summary>
+    /// <remarks>A deliberate departure for a server-supplied value. The stock explosion (Explosion_onAdd 0046e518) takes its life from the datablock timeScale with no upper bound. No stock explosion lasts more than a few seconds, so a larger life only comes from a hostile datablock, and the timeScale is reduced until the life fits.</remarks>
+    public const double MaxLifeMs = 60000;
+
     private readonly RenderInstance _inst;
     private readonly RenderThread _main;
     private readonly double _x, _y, _z, _ax, _ay, _az, _spin;
@@ -98,13 +102,16 @@ public sealed class ExplosionEffect : IEffect
             (ax, ay, az, l) = (0, 0, 1, 1);
         (_ax, _ay, _az) = (ax / l, ay / l, az / l);
         var ts = Db.Num(db, "timeScale", 1);
-        if (ts <= 0)
+        if (!(ts > 0))
             ts = 1;
         _face = Db.Flag(db, "faceCamera");
         _shift = Db.Flag(db, "shiftPosition");
         _spin = Db.Flag(db, "randomSpin") ? rng.NextDouble() * Math.PI * 2 : 0;
         _inst = new RenderInstance(shape);
         var main = shape.Sequences.Length > 0 ? 0 : -1;
+        var dur = main >= 0 ? shape.Sequences[main].Duration : 0.5;
+        if (dur > 0 && ts * dur * 1000 > MaxLifeMs)
+            ts = MaxLifeMs / (dur * 1000);
         _main = _inst.AddThread(main, 0, 0);
         _main.TimeScale = 1 / ts;
         var vis = shape.FindSequence("visibility");
@@ -114,7 +121,6 @@ public sealed class ExplosionEffect : IEffect
             v.Position = (2.0 / 3) + (rng.NextDouble() / 3);
             v.TimeScale = 0;
         }
-        var dur = main >= 0 ? shape.Sequences[main].Duration : 0.5;
         LifeMs = Math.Truncate(ts * dur * 1000);
         if (Db.Flag(db, "hasLight"))
         {
