@@ -1,5 +1,6 @@
 namespace OpenTribes.Platform.Gl;
 
+using OpenTribes.Core;
 using OpenTribes.Platform.Gfx;
 
 /// <summary>The OpenGL 3.3 core implementation of <see cref="IGfxDevice"/> (D30, D31).</summary>

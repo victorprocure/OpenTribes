@@ -6,6 +6,7 @@ using OpenTribes.Client.Scene;
 using OpenTribes.Client.Shapes;
 using OpenTribes.Client.World;
 using OpenTribes.ClientNet;
+using OpenTribes.Core;
 using OpenTribes.Game;
 using OpenTribes.Gui;
 using OpenTribes.Platform.Gfx;
@@ -428,6 +429,7 @@ public sealed class LiveGame : IDisposable
         foreach (var q in _queued)
             Model.OnPacket(q);
         _queued.Clear();
+        FramePerf.Mark("scene");
     }
 
     /// <summary>Gets the camera of the view.</summary>

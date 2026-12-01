@@ -1,4 +1,4 @@
-namespace OpenTribes.Platform.Gfx;
+namespace OpenTribes.Core;
 
 using System.Diagnostics;
 using System.Text;
@@ -12,8 +12,8 @@ public interface IGfxStats
     public long Triangles { get; }
 }
 
-/// <summary>The frame timing log for play-tests. <c>OT_PERF=N</c>, the frames per report, turns it on.</summary>
-/// <remarks>Sections are timed with <see cref="Scope"/>. Each also records the draw calls and triangles the device saw while it was open. One line per report: frame time, allocation and collections per frame, then ms, draws and triangles per section.</remarks>
+/// <summary>The frame timing log for play-tests and benchmarks. <c>OT_PERF=N</c>, the frames per report, turns the report on. <c>OT_PERF_FRAMES=FILE</c> writes one line per frame to the file.</summary>
+/// <remarks>Sections are timed with <see cref="Scope"/>. Each also records the draw calls and triangles the device saw while it was open. One line per report: frame time, allocation and collections per frame, then ms, draws and triangles per section. A frame line holds the frame time in ms and the bytes the process allocated during it. A frame runs from <see cref="FrameStart"/> to <see cref="FrameEnd"/>, or to the next <see cref="FrameStart"/> when the loop never calls <see cref="FrameEnd"/>. With both variables unset every call returns at its first check.</remarks>
 public static class FramePerf
 {
     private sealed class Acc
@@ -35,16 +35,29 @@ public static class FramePerf
     private static long _frameStart, _allocStart;
     private static int _gc0, _gc1, _gc2;
     private static int _frames;
+    private static bool _ended;
+    private static long _frameAlloc;
+    private static readonly StreamWriter? Frames = OpenFrames();
     private static readonly double TickMs = 1000.0 / Stopwatch.Frequency;
 
     /// <summary>Gets the number of frames per report, 0 when off.</summary>
     public static int ReportEvery { get; private set; } = ParseEvery();
     /// <summary>Gets whether the log is on.</summary>
-    public static bool On => ReportEvery > 0;
+    public static bool On => ReportEvery > 0 || Frames != null;
     /// <summary>The device whose draw counters the sections record.</summary>
     public static IGfxStats? Device { get; set; }
     /// <summary>The writer the reports go to.</summary>
     public static TextWriter Out { get; set; } = Console.Error;
+
+    private static StreamWriter? OpenFrames()
+    {
+        var path = Environment.GetEnvironmentVariable("OT_PERF_FRAMES");
+        if (string.IsNullOrEmpty(path))
+            return null;
+        var w = new StreamWriter(path, false) { AutoFlush = false };
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => w.Flush();
+        return w;
+    }
 
     private static int ParseEvery() => int.TryParse(Environment.GetEnvironmentVariable("OT_PERF"), out var n) && n > 0 ? n : 0;
 
@@ -100,18 +113,15 @@ public static class FramePerf
         if (!On)
             return;
         var now = Stopwatch.GetTimestamp();
-        if (_frameStart != 0)
-        {
-            var ms = (now - _frameStart) * TickMs;
-            FrameMs.Add(ms);
-            if (ms > SpikeMs)
-                Out.WriteLine($"perf spike {ms:F1} ms (gc2 +{GC.CollectionCount(2) - _gcAtFrame}, gc pause {(GC.GetTotalPauseDuration() - _pauseAtFrame).TotalMilliseconds:F1} ms):{FrameDetail}");
-        }
+        if (_frameStart != 0 && !_ended)
+            CloseFrame(now);
+        _ended = false;
         FrameDetail.Clear();
         _gcAtFrame = GC.CollectionCount(2);
         _pauseAtFrame = GC.GetTotalPauseDuration();
         _frameStart = now;
-        if (FrameMs.Count >= ReportEvery)
+        _frameAlloc = Frames != null ? GC.GetTotalAllocatedBytes(false) : 0;
+        if (ReportEvery > 0 && FrameMs.Count >= ReportEvery)
             Report();
         if (FrameMs.Count == 0 && _frames == 0)
         {
@@ -122,6 +132,32 @@ public static class FramePerf
         ++_frames;
     }
 
+    /// <summary>Writes a marker line to the frame file, so a benchmark can skip the frames before it.</summary>
+    /// <param name="name">The marker name, written as <c># NAME</c>.</param>
+    public static void Mark(string name) => Frames?.WriteLine("# " + name);
+
+    /// <summary>Marks the end of the work of a frame, so the wait before the next frame is not counted.</summary>
+    /// <param name="keep">False to leave the frame out of the frame times, for a loop whose idle frames would hide the busy ones. Its sections still count in the report.</param>
+    public static void FrameEnd(bool keep = true)
+    {
+        if (!On || _frameStart == 0 || _ended)
+            return;
+        if (keep)
+            CloseFrame(Stopwatch.GetTimestamp());
+        _ended = true;
+    }
+
+    private static void CloseFrame(long now)
+    {
+        var ms = (now - _frameStart) * TickMs;
+        Frames?.WriteLine(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{ms:F4} {GC.GetTotalAllocatedBytes(false) - _frameAlloc}"));
+        if (ReportEvery == 0)
+            return;
+        FrameMs.Add(ms);
+        if (ms > SpikeMs)
+            Out.WriteLine($"perf spike {ms:F1} ms (gc2 +{GC.CollectionCount(2) - _gcAtFrame}, gc pause {(GC.GetTotalPauseDuration() - _pauseAtFrame).TotalMilliseconds:F1} ms):{FrameDetail}");
+    }
+
     private static void Report()
     {
         var n = FrameMs.Count;
@@ -129,10 +165,10 @@ public static class FramePerf
         foreach (var d in FrameMs)
             sum += d;
         FrameMs.Sort();
-        double avg = sum / n, p95 = FrameMs[Math.Min(n - 1, (int)(n * 0.95))], max = FrameMs[n - 1];
+        double avg = sum / n, p95 = FrameMs[Math.Min(n - 1, (int)(n * 0.95))], p99 = FrameMs[Math.Min(n - 1, (int)(n * 0.99))], max = FrameMs[n - 1];
         var alloc = GC.GetAllocatedBytesForCurrentThread() - _allocStart;
         var sb = new StringBuilder();
-        sb.Append($"perf {n} frames: {avg:F2} ms avg ({1000 / avg:F0} fps) p95 {p95:F2} max {max:F2} | alloc {alloc / (double)n / 1024:F0} KB/frame gc {GC.CollectionCount(0) - _gc0}/{GC.CollectionCount(1) - _gc1}/{GC.CollectionCount(2) - _gc2} pause {(GC.GetTotalPauseDuration() - _pauseStart).TotalMilliseconds / n:F2} ms/frame");
+        sb.Append($"perf {n} frames: {avg:F2} ms avg ({1000 / avg:F0} fps) p95 {p95:F2} p99 {p99:F2} max {max:F2} | alloc {alloc / (double)n / 1024:F0} KB/frame gc {GC.CollectionCount(0) - _gc0}/{GC.CollectionCount(1) - _gc1}/{GC.CollectionCount(2) - _gc2} pause {(GC.GetTotalPauseDuration() - _pauseStart).TotalMilliseconds / n:F2} ms/frame");
         foreach (var name in Order)
         {
             var a = Sections[name];

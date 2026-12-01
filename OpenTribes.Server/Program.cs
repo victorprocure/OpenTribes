@@ -363,11 +363,17 @@ public static class Program
         uint waitUntil = 0;
         while (!_stop)
         {
+            FramePerf.FrameStart();
             var ms = ClockMs();
             sim?.UpdateClock();        // step 2
-            server.ReceivePackets(ms); // step 3: receive, ticks, send
-            sim?.AdvanceServer();
-            server.SendPackets(ms);
+            using (FramePerf.Scope("receive"))
+                server.ReceivePackets(ms); // step 3: receive, ticks, send
+            var ticks = 0;
+            using (FramePerf.Scope("advance"))
+                ticks = sim?.AdvanceServer() ?? 0;
+            using (FramePerf.Scope("send"))
+                server.SendPackets(ms);
+            FramePerf.FrameEnd(ticks > 0); // the timing log keeps the frames that ran a tick
             if (virtualStep != 0)      // step 4: Sleep(1)
                 virtualMs += virtualStep;
             else

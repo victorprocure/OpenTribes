@@ -2,8 +2,8 @@ namespace OpenTribes.Client.Scene;
 
 using OpenTribes.Client.Effects;
 using OpenTribes.Client.Shapes;
+using OpenTribes.Core;
 using OpenTribes.Game;
-using OpenTribes.Platform.Gfx;
 using OpenTribes.World;
 
 /// <summary>The visible state of a demo or a live connection: the visuals of the ghosts, the transient effects, the smoke pool and the decal ring.</summary>

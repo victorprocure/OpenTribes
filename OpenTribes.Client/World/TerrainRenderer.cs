@@ -1,5 +1,6 @@
 namespace OpenTribes.Client.World;
 
+using OpenTribes.Core;
 using OpenTribes.Platform.Gfx;
 
 /// <summary>The terrain image.</summary>
