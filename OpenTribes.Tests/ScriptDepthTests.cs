@@ -10,19 +10,18 @@ public class ScriptDepthTests
 {
     private static string Rep(string s, int n) => string.Concat(Enumerable.Repeat(s, n));
 
-    // Runs the lines on a thread with an 8 MB stack, the main thread stack of the server on Linux, and returns the console output.
+    // Runs the lines on the main loop thread of Windows (MainLoopThread, 8 MB like the Linux main thread) and returns the console output.
     private static string Run(params string[] lines)
     {
         var output = new List<string>();
-        var th = new Thread(() =>
+        MainLoopThread.OnThread(() =>
         {
             var interp = new Interpreter(new StringTable());
             interp.SetOutput(output.Add);
             foreach (var l in lines)
                 interp.Evaluate(l);
-        }, 8 * 1024 * 1024);
-        th.Start();
-        th.Join();
+            return 0;
+        });
         return string.Join("\n", output);
     }
 
@@ -78,4 +77,11 @@ public class ScriptDepthTests
     [Fact]
     public void RecursionAsDeepAsTheStockStackAllowsRunsAsBefore() =>
         Assert.Equal("250", Run("function sum(%n) { if (%n <= 0) return 0; return 1 + sum(%n - 1); }", "echo(sum(250));"));
+
+    [Fact]
+    public void TheMainLoopThreadReturnsTheExitCodeAndRethrows() // #86
+    {
+        Assert.Equal(7, MainLoopThread.OnThread(() => 7));
+        Assert.Throws<InvalidOperationException>(() => MainLoopThread.OnThread(() => throw new InvalidOperationException()));
+    }
 }

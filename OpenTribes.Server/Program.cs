@@ -95,7 +95,9 @@ public static class Program
     /// <summary>Runs the dedicated server until it is told to quit.</summary>
     /// <param name="argv">The command line arguments.</param>
     /// <returns>The process exit code.</returns>
-    public static int Main(string[] argv)
+    public static int Main(string[] argv) => MainLoopThread.Run(() => Run(argv));
+
+    private static int Run(string[] argv)
     {
         var config = new ServerConfig();
         var root = "";

@@ -75,7 +75,9 @@ public static class Program
     /// <summary>Starts the client, or runs the tool that the arguments select.</summary>
     /// <param name="args">The command line arguments.</param>
     /// <returns>The process exit code.</returns>
-    public static int Main(string[] args)
+    public static int Main(string[] args) => OpenTribes.Core.MainLoopThread.Run(() => Run(args));
+
+    private static int Run(string[] args)
     {
         if (!App.ClientOptions.IsToolInvocation(args) && !args.Contains("-h") && !args.Contains("--help"))
             return RunClient(args);

@@ -26,7 +26,9 @@ public static class Program
     /// <summary>Runs the loop until the input ends.</summary>
     /// <param name="argv">Optionally a game root and a search path. With a game root, file and resource commands work on it.</param>
     /// <returns>The process exit code.</returns>
-    public static int Main(string[] argv)
+    public static int Main(string[] argv) => MainLoopThread.Run(() => Run(argv));
+
+    private static int Run(string[] argv)
     {
         var interp = new Interpreter();
         var root = argv.Length > 0 ? argv[0] : ".";
