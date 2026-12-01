@@ -754,6 +754,10 @@ public sealed class LiveGame : IDisposable
     public void Dispose()
     {
         Net?.Disconnect();
+        // Ghost delete events do not arrive when the game goes away, so the looping ghost sounds are stopped here.
+        _audio?.StopGhostSounds();
+        if (_app.Sound != null && ReferenceEquals(_app.Sound.DataBlocks, World.DataBlocks))
+            _app.Sound.DataBlocks = null;
         Scene?.Dispose();
         Assets?.Dispose();
     }

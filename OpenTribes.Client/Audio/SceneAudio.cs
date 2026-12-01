@@ -275,6 +275,16 @@ public sealed class SceneAudio
         StopAll(g);
     }
 
+    /// <summary>Stops the sounds of every ghost and the precipitation sound, as when the game goes away and its ghosts are deleted.</summary>
+    public void StopGhostSounds()
+    {
+        foreach (var g in _ghosts.Values)
+            StopAll(g);
+        _ghosts.Clear();
+        Sound.Stop(_precip);
+        _precip = 0;
+    }
+
     private void StopAll(GhostSounds g)
     {
         Sound.Stop(g.Looper);

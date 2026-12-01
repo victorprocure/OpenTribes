@@ -324,6 +324,27 @@ public class AudioTests
     private static SoundProfile P2D(bool loop = false) => new() { Flags = loop ? SoundProfile.Looping : 0, MinDist = 30, MaxDist = 300 };
 
     [Fact]
+    public void StoppingTheGhostSoundsEndsTheLoopingRain() // #55
+    {
+        var sm = Mgr();
+        sm.Profiles[1] = P2D(loop: true);
+        sm.Pairs[450046] = (1, "rain.wav", 0);
+        var assets = new OpenTribes.Client.Shapes.ShapeAssets(null, new OpenTribes.Client.World.WorldAssets(new OpenTribes.Core.ResourceManager(Path.GetTempPath()), OpenTribes.Platform.Gfx.PaletteTables.Grayscale()));
+        var model = new OpenTribes.Client.Scene.SceneModel(new ClientWorld(), assets, new OpenTribes.Client.Shapes.ShapeRenderer(assets), null)
+        {
+            HasWeather = true,
+        };
+        model.Weather.Rain = true;
+        model.Weather.Intensity = 0.5;
+        var audio = new SceneAudio(model, sm);
+        audio.Frame();
+        var rain = Assert.Single(sm.Voices, v => !v.Dead);
+        Assert.True(rain.Loops);
+        audio.StopGhostSounds();
+        Assert.True(rain.Dead);
+    }
+
+    [Fact]
     public void AdmissionKeepsMaxBuffersPlusOneByPriority() // 2.5, D41
     {
         var sm = Mgr(maxBuffers: 3);
