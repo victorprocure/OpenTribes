@@ -377,9 +377,13 @@ public sealed class DataBlockManager
         };
     }
 
+    /// <summary>Gets the number of field writes so far, so a reader can tell that no value changed since it last read.</summary>
+    public int Version { get; private set; }
+
     // src/game/datablocks.cpp DataBlockManager::write.
     private void Write(Field f, int i, IReadOnlyList<string> vals)
     {
+        ++Version;
         var v = f.Elems[i];
         var type = f.Def.Type;
         bool Single(string what)

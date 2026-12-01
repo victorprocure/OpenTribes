@@ -381,6 +381,10 @@ public sealed partial class Player : GameBase
     private object? _parent;            // container object holding the player
     private bool _inContainer;
     private bool _added;
+    // The block, field write count and data the live values were last read from and into (UpdateMove).
+    private DataBlockManager.Block? _liveBlock;
+    private int _liveVersion;
+    private Data? _liveData;
 
     private static ClassContext OwnContext(GameState game) => new() { Game = game, Resources = game.Resources };
 
@@ -904,8 +908,17 @@ public sealed partial class Player : GameBase
     public void UpdateMove(Move mv)
     {
         using var chop = X87.Chop();
+        // 0x00415304 reads these through the datablock pointer on every step. They change only by a field write or a new
+        // block, so they are read again only then.
         if (Block() is DataBlockManager.Block blk)
-            ReadLiveData(blk, PData);
+        {
+            var version = _game.Sim!.DataBlocks().Version;
+            if (blk != _liveBlock || version != _liveVersion || PData != _liveData)
+            {
+                ReadLiveData(blk, PData);
+                (_liveBlock, _liveVersion, _liveData) = (blk, version, PData);
+            }
+        }
         var d = PData;
         const float dt = Dt;
         var v = Velocity;
