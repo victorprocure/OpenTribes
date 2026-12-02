@@ -9,8 +9,11 @@ using OpenTribes.Sim;
 
 /// <summary>The prediction world of the headless client (docs/client-net.md 4.4): the mission's terrain, interiors and shapes that the client copy of the control object collides with.</summary>
 /// <remarks>tribes-netclient builds it the way the server does: the stock start-up (<c>console.cs</c> with <c>-dedicated MISSION</c>) runs in-process with the network off, on a virtual clock, until the mission is loaded. The world is never advanced after that, and only the copy of the control object is stepped. The datablock indices match the server's when both run the same scripts (stock base, our server or the reference).</remarks>
-public sealed class PredictionWorld
+public sealed class PredictionWorld : IDisposable
 {
+    private readonly ResourceManager _resources;
+    private readonly NetServer _net;
+
     /// <summary>The script interpreter of the world.</summary>
     public Interpreter Console { get; } = new();
     /// <summary>The sim console of the world.</summary>
@@ -26,7 +29,7 @@ public sealed class PredictionWorld
     /// <param name="log">Receives a summary line, or null.</param>
     public PredictionWorld(string root, IReadOnlyList<string> args, Action<string>? log = null)
     {
-        var resources = new ResourceManager(root);
+        var resources = _resources = new ResourceManager(root);
         var ctx = new ClassContext { Resources = resources, StartNetwork = _ => true };
         Console.SetOutput(line =>
         {
@@ -46,7 +49,7 @@ public sealed class PredictionWorld
         ServerClasses.EnsureRegistered();
         Game.Resources = resources;
         GameCommands.Register(Console, Game);
-        var net = new NetServer(new ServerConfig { Port = 0 });
+        var net = _net = new NetServer(new ServerConfig { Port = 0 });
         var simOps = Sim;
         ServerCommands.RegisterServerCommands(Console, new ServerCommandContext
         {
@@ -92,7 +95,12 @@ public sealed class PredictionWorld
             return null;
         var pos = "0 0 0";
         if (psc.ControlState.TryGetValue("pos", out var pv) && pv is double[] p)
+        {
+            // An infinite or NaN coordinate has no place in the world: no copy until the server sends a finite one.
+            if (p.Any(v => !float.IsFinite((float)v)))
+                return null;
             pos = string.Join(" ", p.Select(v => Numbers.FormatFloat((float)v)));
+        }
         var id = g.Class == "Player"
             ? Console.CallFunction("spawnPlayer", [b.Name, pos, "0 0 0"])
             : Console.CallFunction("newObject", ["", "Flier", b.Name, "true"]);
@@ -137,4 +145,11 @@ public sealed class PredictionWorld
     /// <summary>Deletes an object of the world.</summary>
     /// <param name="o">The object.</param>
     public void Delete(GameBase o) => Sim.Server()?.DeleteObject(o);
+
+    /// <summary>Closes the volumes the world mounted and its unused server socket.</summary>
+    public void Dispose()
+    {
+        _resources.CloseVolumes();
+        _net.Dispose();
+    }
 }

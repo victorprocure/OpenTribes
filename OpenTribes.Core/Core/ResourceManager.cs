@@ -445,6 +445,19 @@ public sealed class ResourceManager
         var it = _volumes.FindIndex(v => v.Path == path && v.Name == name);
         if (it < 0 || --_volumes[it].RefCount > 0)
             return;
+        Unmount(it);
+    }
+
+    /// <summary>Unmounts every volume, whatever its mount count, so the manager holds no open file.</summary>
+    public void CloseVolumes()
+    {
+        for (var i = _volumes.Count - 1; i >= 0; --i)
+            Unmount(i);
+    }
+
+    // Closes a volume: its entries are removed, or kept as stale entries when they have an instance.
+    private void Unmount(int it)
+    {
         var vol = _volumes[it];
         foreach (var e in _list.ToArray())
         {

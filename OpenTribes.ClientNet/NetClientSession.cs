@@ -378,6 +378,12 @@ public sealed class NetClientSession : ConnectionEvents, IDisposable
         }
     }
 
+    /// <summary>Tells whether a mission name from the server is a plain file name: not empty, no path separator, drive colon or <c>..</c>.</summary>
+    /// <param name="mission">The name.</param>
+    /// <returns>True for a plain name.</returns>
+    public static bool IsMissionFileName(string mission) =>
+        mission.Length > 0 && mission.IndexOfAny(['/', '\\', ':']) < 0 && !mission.Contains("..", StringComparison.Ordinal);
+
     // The prediction world follows the server's mission: the last MInfo names it.
     private void FollowMission()
     {
@@ -390,7 +396,15 @@ public sealed class NetClientSession : ConnectionEvents, IDisposable
                 return;
             Prediction.Reset();
             Remote.Reset();
+            PredictWorld?.Dispose();
+            PredictWorld = null;
             Mission = mission;
+            // The name reaches the start-up scripts as a file name: a path from the server could load files outside missions\.
+            if (!IsMissionFileName(mission))
+            {
+                Log?.Invoke("mission " + mission + ": not a mission file name, no prediction world");
+                return;
+            }
             Log?.Invoke("mission " + mission + ": building the prediction world");
             PredictWorld = PredictFactory!(mission);
             if (PredictWorld != null)
@@ -584,5 +598,10 @@ public sealed class NetClientSession : ConnectionEvents, IDisposable
     }
 
     /// <inheritdoc/>
-    public void Dispose() => _sock.Dispose();
+    public void Dispose()
+    {
+        _sock.Dispose();
+        PredictWorld?.Dispose();
+        PredictWorld = null;
+    }
 }
