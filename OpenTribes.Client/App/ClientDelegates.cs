@@ -123,6 +123,7 @@ public sealed class ClientDelegates
                     {
                         ++_nextRow;
                         browser.AddServer(row);
+                        browser.Resort();   // 004c5320 sorts after it appends
                     }
                     Servers[row.Id] = (a[1], a[2]);
                 }

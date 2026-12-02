@@ -311,8 +311,12 @@ public sealed class GuiRuntime
         CtrlCmd<GuiSlider>("FGSlider::setDiscretePositions", 3, "FGSlider::setDiscretePositions(slider, count);", (s, a) => { s.SetDiscrete(int.TryParse(a[2], out var n) ? n : 0); return ""; });
         CtrlCmd<GuiControl>("FGSkin::set", 4, "FGSkin::set(control, skin, gender);", (c, a) => { c.F["skin"] = a[2]; c.F["gender"] = a[3]; return ""; });
         CtrlCmd<GuiControl>("FGSkin::cycleArmor", 2, "FGSkin::cycleArmor(control);", (c, a) => { c.F["armor"] = (U32(c, "armor") + 1) % 3; return ""; });
-        // Stock (004c773c) marks the browser for a sort by its current header column. The port has no column sort yet, so the rows keep their order.
-        CtrlCmd<GuiControl>("Server::ResortList", 2, "Server::ResortList(control);", (c, a) => "");
+        // 004c773c: marks the browser for a sort by its header columns before the next frame.
+        CtrlCmd<GuiControl>("Server::ResortList", 2, "Server::ResortList(control);", (c, a) =>
+        {
+            (c as GuiServerList)?.Resort();
+            return "";
+        });
         // The inventory lists: the visible set is the item indices of the rows, the favorites the indices that get a star [code 0048a700].
         CtrlCmd<GuiControl>("CmdInventory::getVisibleSet", 2, "CmdInventory::getVisibleSet(control);", (c, a) => (c as GuiInventoryList)?.VisibleSet() ?? "");
         CtrlCmd<GuiControl>("CmdInventory::setFavorites", 3, "CmdInventory::setFavorites(control, favorites);", (c, a) =>

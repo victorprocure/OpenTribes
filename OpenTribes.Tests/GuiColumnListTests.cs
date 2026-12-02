@@ -203,6 +203,154 @@ public class ServerListTests
     }
 }
 
+public class ServerListSortTests // #91
+{
+    // The list sits at 50, 112 on the screen: the header is the first 23 pixels, the columns 52, 52, 54, 105 (name), 43 (ping) wide.
+    private const int Ox = 50, Oy = 112, NameX = 200, PingX = 280, FavX = 20;
+
+    private static (GuiFixture Fx, GuiServerList List) Make()
+    {
+        var fx = new GuiFixture();
+        var root = GuiFixture.Make("SimGui::Control", 0, 0, 640, 480);
+        var scroll = GuiFixture.Make("FearGui::FearGuiScrollCtrl", 44, 106, 552, 309, ("headerY", 23u), ("horizontalPolicy", 2u), ("verticalPolicy", 2u), ("style", 6u));
+        var content = GuiFixture.Make("SimGui::ScrollContentCtrl", 6, 6, 540, 280);
+        var list = GuiFixture.Make("FearGui::ServerListCtrl", 0, 0, 817, 159, ("active", (byte)1));
+        root.AddChild(scroll);
+        scroll.AddChild(content);
+        content.AddChild(list);
+        fx.Content(root);
+        fx.Frame();
+        return (fx, (GuiServerList)list);
+    }
+
+    private static GuiServerList.Server Row(int id, string name, int ping) => new(id, name, "IP:1.2.3.4:" + id, "1.11", ping, false);
+
+    private static void Left(GuiFixture fx, GuiServerList l, int lx)
+    {
+        l.MsDown(new GuiEvent { X = Ox + lx, Y = Oy + 5, ClickCount = 1 });
+        fx.Frame();
+    }
+
+    private static void Right(GuiFixture fx, GuiServerList l, int lx)
+    {
+        l.MsRightDown(new GuiEvent { X = Ox + lx, Y = Oy + 5 });
+        fx.Frame();
+    }
+
+    private static string[] Names(GuiServerList l) => [.. l.Servers.Select(s => s.Name)];
+
+    [Fact]
+    public void ListStartsInArrivalOrderAndAHeaderClickSortsAndTurnsTheOrderAround()
+    {
+        var (fx, l) = Make();
+        l.AddServer(Row(1, "Zed", 50));
+        l.AddServer(Row(2, "alpha", 10));
+        l.AddServer(Row(3, "Mid", 30));
+        l.Select(2, false);
+        fx.Frame();
+        Assert.Equal(["Zed", "alpha", "Mid"], Names(l));
+        Left(fx, l, NameX);
+        Assert.Equal(["alpha", "Mid", "Zed"], Names(l));
+        Assert.Equal("Mid", l.Servers[l.Selected].Name);   // the selection follows its address
+        Assert.Equal(l.Servers.Select(s => (s.Name, s.Id)), l.Entries);
+        Left(fx, l, NameX);
+        Assert.Equal(["Zed", "Mid", "alpha"], Names(l));
+        Left(fx, l, PingX);
+        Assert.Equal(["alpha", "Mid", "Zed"], Names(l));   // a new column starts ascending
+    }
+
+    [Fact]
+    public void ACutOffOnTheColumnBorderDoesNotSort()
+    {
+        var (fx, l) = Make();
+        l.AddServer(Row(1, "B", 5));
+        l.AddServer(Row(2, "A", 5));
+        Left(fx, l, 158);   // the border between the status and name columns
+        Assert.Equal(-1, l.SortColumn);
+        Assert.Equal(["B", "A"], Names(l));
+    }
+
+    [Fact]
+    public void CompatibleRowsComeFirstAndNeverPingRowsLastInBothDirections()
+    {
+        var (fx, l) = Make();
+        l.AddServer(Row(1, "A", 5));
+        l.AddServer(new GuiServerList.Server(2, "B", "IP:1.2.3.4:2", "2.0", 5, false) { Compatible = false });
+        l.AddServer(new GuiServerList.Server(3, "C", "IP:1.2.3.4:3", "1.11", 5, false) { NeverPing = true });
+        l.AddServer(Row(4, "D", 5));
+        Left(fx, l, NameX);
+        Assert.Equal(["A", "D", "C", "B"], Names(l));
+        Left(fx, l, NameX);
+        Assert.Equal(["D", "A", "C", "B"], Names(l));
+    }
+
+    [Fact]
+    public void TheSecondaryColumnBreaksTiesAndThePrimaryIgnoresARightClick()
+    {
+        var (fx, l) = Make();
+        l.AddServer(new GuiServerList.Server(1, "A", "IP:1.2.3.4:1", "1.11", 90, true));
+        l.AddServer(Row(2, "B", 10));
+        l.AddServer(new GuiServerList.Server(3, "C", "IP:1.2.3.4:3", "1.11", 20, true));
+        l.AddServer(Row(4, "D", 5));
+        Left(fx, l, FavX);
+        Assert.Equal(["A", "C", "B", "D"], Names(l));   // favorites first, then the name
+        Right(fx, l, PingX);
+        Assert.Equal(["C", "A", "D", "B"], Names(l));   // ties by ping
+        Right(fx, l, FavX);
+        Assert.Equal(4, l.SortColumn2);
+        Left(fx, l, FavX);
+        Assert.Equal(["B", "D", "A", "C"], Names(l));   // descending negates the tie-break too
+    }
+
+    [Fact]
+    public void StricmpFoldsOnlyLettersSoUnderscoreSortsAfterThem()
+    {
+        Assert.True(GuiServerList.Stricmp("abc", "ABD") < 0);
+        Assert.Equal(0, GuiServerList.Stricmp("Raindance", "RAINDANCE"));
+        Assert.True(GuiServerList.Stricmp("_x", "b") > 0);
+        Assert.True(GuiServerList.Stricmp("ab", "abc") < 0);
+    }
+
+    [Fact]
+    public void VersionsWithOurMajorOrNaAreCompatible()
+    {
+        Assert.True(GuiServerList.CompatibleVersion("1.11"));
+        Assert.True(GuiServerList.CompatibleVersion("1.40"));
+        Assert.True(GuiServerList.CompatibleVersion("n/a"));
+        Assert.True(GuiServerList.CompatibleVersion("1"));
+        Assert.False(GuiServerList.CompatibleVersion("2.0"));
+        Assert.False(GuiServerList.CompatibleVersion(""));
+    }
+
+    [Theory]
+    [InlineData("bob", true)]
+    [InlineData("BOB", true)]
+    [InlineData("alice \"bob smith\"", true)]
+    [InlineData("\"ob s", true)]
+    [InlineData("carol", false)]
+    [InlineData("team", false)]
+    public void BuddiesMatchPlayerRowsIgnoringCase(string list, bool match)
+    {
+        var s = Row(1, "S", 5);
+        s.Rows = ["00\tTeam One\t0", "10\tBob Smith\t3"];
+        Assert.Equal(match, GuiServerList.BuddyMatch(s, list));
+    }
+
+    [Fact]
+    public void BuddyServersSortFirstAmongFavoritesTies()
+    {
+        var (fx, l) = Make();
+        fx.Host.SetVar("$pref::buddyList", "bob");
+        l.AddServer(Row(1, "A", 5));
+        var b = Row(2, "B", 5);
+        b.Rows = ["10\tbob\t1"];
+        l.AddServer(b);
+        Left(fx, l, FavX);
+        Assert.Equal(["B", "A"], Names(l));
+        Assert.True(l.Servers[0].Buddy);
+    }
+}
+
 public class ServerListRowTests
 {
     private static GuiServerList MakeList()

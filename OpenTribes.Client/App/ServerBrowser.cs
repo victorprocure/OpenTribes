@@ -205,6 +205,7 @@ public sealed class ServerBrowser : IDisposable
         }
         list.KeepFailed = true;
         list.Requery = false;
+        list.Resort();
         StartUi("Pinging visible servers");
     }
 
@@ -391,6 +392,7 @@ public sealed class ServerBrowser : IDisposable
                 row.Ping = ping;
             }
             row.State = packetVersion == Query().PacketVersion ? GuiServerList.StatePinged : GuiServerList.StateInfo;
+            row.Compatible = packetVersion == Query().PacketVersion;   // 004c5c0c +0x228
             if (row.State == GuiServerList.StateInfo)
                 row.Password = row.Dedicated = false;
         }
@@ -461,7 +463,10 @@ public sealed class ServerBrowser : IDisposable
         if (List is { } list)
             foreach (var a in Query().PendingPingAddresses)
                 if (list.Find(a) is { } row)
+                {
                     row.State = GuiServerList.StateQuerying;
+                    list.Resort();   // 004c5b88
+                }
     }
 
     // 0042cb88: a ping or an info request gave up, or the server speaks another version.

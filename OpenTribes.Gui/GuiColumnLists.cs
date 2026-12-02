@@ -695,6 +695,10 @@ public sealed class GuiServerList : GuiColumnList
         public bool Favorite { get; set; }
         /// <summary>True when the row is never pinged (+0x244): the broadcast and master replies for it are ignored (004c525c) and the row shows the I_Timeout icon (004c8278 column 0).</summary>
         public bool NeverPing { get; set; }
+        /// <summary>True when the server's major version is ours (+0x228): addGameServer (004c5320) and the ping reply (004c5c0c) set it. Every sort puts these rows first.</summary>
+        public bool Compatible { get; set; } = true;
+        /// <summary>True when a player row of the server matches a name of <c>$pref::buddyList</c> (+0x242, 004c73fc). The sort works it out again.</summary>
+        public bool Buddy { get; set; }
         /// <summary>The query state, one of the State constants.</summary>
         public int State { get; set; } = 3;
         /// <summary>The player count.</summary>
@@ -765,6 +769,17 @@ public sealed class GuiServerList : GuiColumnList
     public bool RefreshedAll { get; set; }
     /// <summary>True when the favorites that did not answer are asked directly when the search ends (+0x3b2).</summary>
     public bool Requery { get; set; }
+    /// <summary>The primary sort column, a position in <see cref="GuiColumnList.ColumnSet"/>, or -1 for arrival order (+0x230). A left click on a header sets it.</summary>
+    public int SortColumn { get; set; } = -1;
+    /// <summary>True when the primary column sorts ascending (+0x22e).</summary>
+    public bool SortAscending { get; set; }
+    /// <summary>The secondary sort column, or -1 (+0x234). A right click on a header other than the primary sets it.</summary>
+    public int SortColumn2 { get; set; } = -1;
+    /// <summary>True when the secondary column sorts ascending (+0x238).</summary>
+    public bool SortAscending2 { get; set; }
+    /// <summary>True when the rows are sorted again before the next frame (+0x239).</summary>
+    public bool ResortNeeded { get; set; }
+
     /// <summary>The ping below which the ping icon is green (pref::ConnectionGoodPing; the exe default is 200).</summary>
     public int GoodPing { get; set; } = 200;
     /// <summary>The ping below which the ping icon is yellow (pref::ConnectionPoorPing; the exe default is 350).</summary>
@@ -788,6 +803,7 @@ public sealed class GuiServerList : GuiColumnList
         KeepFailed = false;
         RefreshedAll = true;
         Requery = true;
+        ResortNeeded = true;
     }
 
     /// <summary>Resets the search flags: rows that fail stay, nothing is re-asked and no refresh has run (the last statements of the list's wake, 004c6f..4c702e).</summary>
@@ -827,6 +843,7 @@ public sealed class GuiServerList : GuiColumnList
         foreach (var s in drop)
             RemoveServer(s);
         Requery = false;
+        ResortNeeded = true;
         return ask;
     }
 
@@ -840,7 +857,7 @@ public sealed class GuiServerList : GuiColumnList
         if (a.Count < 6 || a[1].Length == 0 || a[2].Length == 0 || a[3].Length == 0 || a[4].Length == 0 || a[5].Length == 0)
             return null;
         static bool Flag(string v) => v.Length != 0 && !string.Equals(v, "FALSE", StringComparison.OrdinalIgnoreCase);
-        var s = new Server(id, a[2], a[1], a[3], Numbers.BorlandAtoi(a[4]), Flag(a[5])) { Cpu = -1 };
+        var s = new Server(id, a[2], a[1], a[3], Numbers.BorlandAtoi(a[4]), Flag(a[5])) { Cpu = -1, Compatible = CompatibleVersion(a[3]) };
         if (a.Count == 7)
             s.NeverPing = Flag(a[6]);
         else if (a.Count == 11)
@@ -852,6 +869,17 @@ public sealed class GuiServerList : GuiColumnList
             s.NeverPing = Flag(a[10]);
         }
         return s;
+    }
+
+    /// <summary>Tells whether a version text is compatible with ours (004c5320): N/A in any case, or the same text before the first dot as 1.11.</summary>
+    /// <param name="version">The version text of the row.</param>
+    /// <returns>True when compatible.</returns>
+    public static bool CompatibleVersion(string version)
+    {
+        if (Stricmp(version, "N/A") == 0)
+            return true;
+        var dot = version.IndexOf('.', StringComparison.Ordinal);
+        return string.Equals(dot < 0 ? version : version[..dot], "1", StringComparison.Ordinal);
     }
 
     /// <summary>Builds the text of config\GameServerList.cs, one addGameServer line per row (004c4e2c).</summary>
@@ -990,6 +1018,7 @@ public sealed class GuiServerList : GuiColumnList
             Selected = -1;
         else if (Selected > i)
             --Selected;
+        ResortNeeded = true;   // 004c5054, 004c5a68
     }
 
     /// <inheritdoc/>
@@ -1010,6 +1039,9 @@ public sealed class GuiServerList : GuiColumnList
             PoorPing = ParsePref(Host.GetVar("$pref::ConnectionPoorPing"), 350);
         }
         Rebuild();
+        // 004b36e4 and 004c6abc: every wake starts unsorted and marks the rows for a resort.
+        SortColumn = SortColumn2 = -1;
+        ResortNeeded = true;
     }
 
     private static int ParsePref(string v, int d) => int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : d;
@@ -1064,9 +1096,17 @@ public sealed class GuiServerList : GuiColumnList
             case 0:
                 // 004c8278: a never-ping row shows the I_Timeout picture (and nothing else), else a favorite its star.
                 if (s.NeverPing)
+                {
                     Put("I_Timeout.bmp", ref ix);
-                else if (s.Favorite)
+                    break;
+                }
+                // The buddy icon sits after the favorite's slot, whether the star is drawn or not.
+                if (s.Favorite)
                     Put("I_Favorite.bmp", ref ix);
+                else if (Host.BitmapByName("I_Favorite.bmp") is { } star)
+                    ix += star.Width + 3;
+                if (s.Buddy)
+                    Put("irc_icon_spec.bmp", ref ix);
                 break;
             case 1:
                 Put(s.Ping < GoodPing ? "I_PingGreen.bmp" : s.Ping < PoorPing ? "I_PingYellow.bmp" : "I_PingRed.bmp", ref ix);
@@ -1090,4 +1130,246 @@ public sealed class GuiServerList : GuiColumnList
         }
         return true;
     }
+
+    // ---- the sort (004b310c, 004b32d8, 004c7b98, comparators 004c3cac to 004c49d0) ----
+
+    /// <summary>Marks the rows for a sort (<c>Server::ResortList</c>, 004c773c).</summary>
+    public void Resort() => ResortNeeded = true;
+
+    /// <inheritdoc/>
+    /// <remarks>Follows 004c7b98: when marked, the buddy flags are worked out again and the rows are sorted by the primary column, the selection kept by address.</remarks>
+    public override void PreRender()
+    {
+        if (ResortNeeded)
+            SortRows();
+        base.PreRender();
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Follows 004c6454 and 004b310c: a left click on the header sorts by its column, a second click on the same column turns the order around.</remarks>
+    public override bool MsDown(GuiEvent e) => HeaderClick(e, false) || base.MsDown(e);
+
+    /// <inheritdoc/>
+    /// <remarks>Follows 004b32d8: a right click on the header picks the secondary column, which breaks ties of the primary. The primary column ignores it.</remarks>
+    public override bool MsRightDown(GuiEvent e) => HeaderClick(e, true) || base.MsRightDown(e);
+
+    // A click in the header band. False hands the event on.
+    private bool HeaderClick(GuiEvent e, bool secondary)
+    {
+        if (!Active)
+            return false;
+        var (lx, ly) = GlobalToLocal(e.X, e.Y);
+        var y = Y + ly;
+        if (y < 0 || y >= HeaderH)
+            return false;
+        Host?.Audio.Play("Button5.wav");
+        var edge = 0;
+        for (var i = 0; i < Columns.Count; ++i)
+        {
+            var c = Columns[i];
+            if (!c.Visible)
+                continue;
+            edge += c.Width;
+            // The column border (2 pixels either side) belongs to the resize, never to the sort.
+            if (lx >= edge - 2 && lx <= edge + 2)
+                return true;
+            if (lx >= edge)
+                continue;
+            if (!secondary)
+            {
+                SortAscending = i != SortColumn || !SortAscending;
+                SortColumn = i;
+            }
+            else if (i != SortColumn)
+            {
+                SortAscending2 = i != SortColumn2 || !SortAscending2;
+                SortColumn2 = i;
+            }
+            else
+            {
+                return true;
+            }
+            ResortNeeded = true;
+            return true;
+        }
+        return true;
+    }
+
+    // The comparator of a column: its pair (columns 1 and 4 share the ping pair) and direction.
+    private readonly record struct SortKey(int Pair, bool Ascending);
+
+    private void SortRows()
+    {
+        ResortNeeded = false;
+        var buddies = Host?.GetVar("$pref::buddyList") ?? "";
+        foreach (var s in _servers)
+            s.Buddy = BuddyMatch(s, buddies);
+        if (SortColumn < 0 || SortColumn >= Columns.Count)
+            return;
+        var primary = new SortKey(Pair(Columns[SortColumn].DataIndex), SortAscending);
+        SortKey? second = SortColumn2 < 0 || SortColumn2 == SortColumn || SortColumn2 >= Columns.Count
+            ? null
+            : new SortKey(Pair(Columns[SortColumn2].DataIndex), SortAscending2);
+        var selected = Selected >= 0 && Selected < _servers.Count ? _servers[Selected].Address : null;
+        var order = Enumerable.Range(0, _servers.Count).ToArray();
+        Array.Sort(order, (x, z) => Compare(_servers[x], _servers[z], primary, second));
+        var servers = order.Select(i => _servers[i]).ToList();
+        var entries = order.Length == Entries.Count ? order.Select(i => Entries[i]).ToList() : null;
+        _servers.Clear();
+        _servers.AddRange(servers);
+        if (entries != null)
+        {
+            Entries.Clear();
+            Entries.AddRange(entries);
+        }
+        Selected = selected == null ? -1 : _servers.FindIndex(s => string.Equals(s.Address, selected, StringComparison.Ordinal));
+    }
+
+    private static int Pair(int dataIndex) => dataIndex == 4 ? 1 : dataIndex;
+
+    /// <summary>Compares two rows as the stock comparator of a column does.</summary>
+    /// <param name="a">The first row.</param>
+    /// <param name="b">The second row.</param>
+    /// <param name="key">The column pair and direction.</param>
+    /// <param name="second">The secondary comparator (DAT_006a68fc), or null.</param>
+    /// <returns>Negative when a comes first; only the sign is meaningful.</returns>
+    /// <remarks>Every comparator first puts compatible rows before the others and never-ping rows last, in both directions. The descending twin negates the rest, ties included.</remarks>
+    private static int Compare(Server a, Server b, SortKey key, SortKey? second)
+    {
+        if (a.Compatible != b.Compatible)
+            return a.Compatible ? -1 : 1;
+        if (a.NeverPing != b.NeverPing)
+            return a.NeverPing ? 1 : -1;
+        var r = CompareAscending(a, b, key.Pair, second);
+        return key.Ascending ? r : -r;
+    }
+
+    // The ascending comparator of a column pair after the common prefix.
+    private static int CompareAscending(Server a, Server b, int pair, SortKey? second)
+    {
+        int r;
+        switch (pair)
+        {
+            case 0:
+                if (a.Favorite != b.Favorite)
+                    return a.Favorite ? -1 : 1;
+                if (a.Buddy != b.Buddy)
+                    return a.Buddy ? -1 : 1;
+                r = 0;
+                break;
+            case 1:
+                r = a.Ping - b.Ping;
+                break;
+            case 2:
+                if (a.State != b.State)
+                    return a.State - b.State;
+                if (a.Dedicated != b.Dedicated)
+                    return a.Dedicated ? -1 : 1;
+                if (a.Password != b.Password)
+                    return a.Password ? 1 : -1;
+                r = 0;
+                break;
+            case 3:
+                r = Stricmp(a.Name, b.Name);
+                if (r != 0)
+                    return r;
+                // The name column has no further tie-break of its own.
+                return second is { } s3 && s3.Pair != 3 ? Compare(a, b, s3, second) : 0;
+            case 5:
+                r = Stricmp(a.MissionType, b.MissionType);
+                break;
+            case 6:
+                r = Stricmp(a.Mission, b.Mission);
+                break;
+            case 7:
+                r = a.Players - b.Players;
+                break;
+            case 8:
+                r = a.Cpu - b.Cpu;
+                break;
+            case 9:
+                r = Stricmp(a.Address, b.Address);
+                break;
+            case 10:
+                r = Stricmp(a.Version, b.Version);
+                break;
+            default:
+                r = Stricmp(a.ModList, b.ModList);
+                break;
+        }
+        if (r != 0)
+            return r;
+        // A tie goes to the secondary comparator, or to the name when there is none or it is this column's own.
+        return second is { } s && s.Pair != pair ? Compare(a, b, s, second) : Stricmp(a.Name, b.Name);
+    }
+
+    /// <summary>Compares two texts as the exe's stricmp does (00488150): only a to z fold to upper case, and the result is the difference of the first bytes that differ.</summary>
+    /// <param name="a">The first text.</param>
+    /// <param name="b">The second text.</param>
+    /// <returns>The byte difference, 0 when equal.</returns>
+    /// <remarks>Because letters compare as upper case, <c>[ \ ] ^ _</c> and the backtick sort after the letters.</remarks>
+    public static int Stricmp(string a, string b)
+    {
+        for (var i = 0; ; ++i)
+        {
+            int ca = i < a.Length ? a[i] & 0xff : 0, cb = i < b.Length ? b[i] & 0xff : 0;
+            if (ca is >= 'a' and <= 'z')
+                ca -= 0x20;
+            if (cb is >= 'a' and <= 'z')
+                cb -= 0x20;
+            var d = ca - cb;
+            if (d != 0 || cb == 0)
+                return d;
+        }
+    }
+
+    /// <summary>Tells whether a player row of a server names a buddy (004c73fc, 004c731c).</summary>
+    /// <param name="s">The server.</param>
+    /// <param name="buddyList">The value of <c>$pref::buddyList</c>: names split by spaces, a quoted name may hold spaces.</param>
+    /// <returns>True when a player row (one that starts with <c>10</c>) holds a name, ignoring ASCII case.</returns>
+    /// <remarks>Stock copies the list into a 256 byte buffer without a length check; the port reads the whole value.</remarks>
+    public static bool BuddyMatch(Server s, string buddyList)
+    {
+        if (s.Rows.Count == 0)
+            return false;
+        var i = 0;
+        while (i < buddyList.Length)
+        {
+            if (buddyList[i] == ' ')
+            {
+                ++i;
+                continue;
+            }
+            int start, end;
+            var close = buddyList[i] == '"' ? buddyList.IndexOf('"', i + 1) : -1;
+            if (close >= 0)
+            {
+                start = i + 1;
+                end = close;
+                i = close + 1;
+            }
+            else
+            {
+                // An unclosed quote starts a plain name after it.
+                start = buddyList[i] == '"' ? i + 1 : i;
+                end = buddyList.IndexOf(' ', start);
+                if (end < 0)
+                    end = buddyList.Length;
+                i = end;
+            }
+            if (end <= start)
+                continue;
+            var name = AsciiLower(buddyList[start..end]);
+            foreach (var row in s.Rows)
+                if (row.Length >= 2 && row[0] == '1' && row[1] == '0' && AsciiLower(row).Contains(name, StringComparison.Ordinal))
+                    return true;
+        }
+        return false;
+    }
+
+    private static string AsciiLower(string v) => string.Create(v.Length, v, static (span, src) =>
+    {
+        for (var k = 0; k < src.Length; ++k)
+            span[k] = src[k] is >= 'A' and <= 'Z' ? (char)(src[k] + 0x20) : src[k];
+    });
 }
