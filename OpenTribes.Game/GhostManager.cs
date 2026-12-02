@@ -135,6 +135,10 @@ public sealed class GhostManager
     public Action<GhostManager>? ScopeQuery { get; set; }
     /// <summary>The priority of classes whose <see cref="GhostClass"/> has none.</summary>
     public GhostClass.PriorityFn? DefaultPriority { get; set; }
+    /// <summary>The container of the server's world, which the GameBase priority reads object boxes from, or null.</summary>
+    public Container? PriorityContainer { get; set; }
+    /// <summary>The <c>$GameBase::up*</c> weights of the server, or null for the defaults.</summary>
+    public PriorityWeights? PriorityWeights { get; set; }
     /// <summary>Called when an entry takes a ghost index (debug trace).</summary>
     public Action<uint, SimObject>? OnNewGhost { get; set; }
     /// <summary>Called once when the always phase completes (delegate slot +0x68).</summary>

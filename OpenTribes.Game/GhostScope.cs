@@ -78,8 +78,7 @@ public static class GhostScope
         return null;
     }
 
-    private static Container? _container;
-    private static readonly PriorityWeights WeightSet = new();
+    private static readonly PriorityWeights DefaultWeights = new();
 
     // src/game/ghost_scope.cpp lenApprox: m_Point3F_lenf (005ed031): squared length stored as f32, then the bit-level
     // square root approximation (bits >> 1) + 0x1fc00000.
@@ -101,7 +100,7 @@ public static class GhostScope
     private static float GameBaseClassPriority(SimObject obj, GhostManager gm, uint mask, uint skipCount)
     {
         var input = new PriorityInputs();
-        if (_container?.Find(obj) is Container.Entry e)
+        if (gm.PriorityContainer?.Find(obj) is Container.Entry e)
         {
             for (var i = 0; i < 6; ++i)
                 input.Box[i] = e.Box[i];
@@ -112,7 +111,7 @@ public static class GhostScope
             for (var i = 0; i < 3; ++i)
                 input.Velocity[i] = gb.Velocity[i]; // +0x194
         var recObj = gm.Camera.CameraObject;
-        return GameBasePriority(input, gm.Camera, recObj != null ? recObj.Id() : 0, recObj == obj, mask, skipCount, WeightSet);
+        return GameBasePriority(input, gm.Camera, recObj != null ? recObj.Id() : 0, recObj == obj, mask, skipCount, gm.PriorityWeights ?? DefaultWeights);
     }
 
     // src/game/ghost_scope.cpp packObserverCamera: GameBase part (4.1) alone: the ObserverCamera layout (00448d80).
@@ -139,29 +138,19 @@ public static class GhostScope
         return obj.NetFlags(c != null ? c.Flags : 0);
     }
 
-    /// <summary>Returns the shared priority weights.</summary>
-    /// <returns>The weights.</returns>
-    public static PriorityWeights Weights() => WeightSet;
-
-    /// <summary>Sets the priority weight defaults and binds the six console variables.</summary>
+    /// <summary>Binds the six console variables to a set of priority weights and sets them to its values.</summary>
     /// <param name="interp">The script interpreter.</param>
-    public static void RegisterPriorityVariables(Interpreter interp)
+    /// <param name="w">The weights of one server, at their defaults.</param>
+    public static void RegisterPriorityVariables(Interpreter interp, PriorityWeights w)
     {
-        PriorityWeights d = new();
-        WeightSet.Fov = d.Fov;
-        WeightSet.Distance = d.Distance;
-        WeightSet.Velocity = d.Velocity;
-        WeightSet.Skips = d.Skips;
-        WeightSet.Ownership = d.Ownership;
-        WeightSet.Interest = d.Interest;
         (string, Func<float>, Action<float>)[] vars =
         [
-            ("$GameBase::upFov", () => WeightSet.Fov, v => WeightSet.Fov = v),
-            ("$GameBase::upDistance", () => WeightSet.Distance, v => WeightSet.Distance = v),
-            ("$GameBase::upVelocity", () => WeightSet.Velocity, v => WeightSet.Velocity = v),
-            ("$GameBase::upSkips", () => WeightSet.Skips, v => WeightSet.Skips = v),
-            ("$GameBase::upOwnership", () => WeightSet.Ownership, v => WeightSet.Ownership = v),
-            ("$GameBase::upInterest", () => WeightSet.Interest, v => WeightSet.Interest = v),
+            ("$GameBase::upFov", () => w.Fov, v => w.Fov = v),
+            ("$GameBase::upDistance", () => w.Distance, v => w.Distance = v),
+            ("$GameBase::upVelocity", () => w.Velocity, v => w.Velocity = v),
+            ("$GameBase::upSkips", () => w.Skips, v => w.Skips = v),
+            ("$GameBase::upOwnership", () => w.Ownership, v => w.Ownership = v),
+            ("$GameBase::upInterest", () => w.Interest, v => w.Interest = v),
         ];
         foreach ((var name, var get, var set) in vars)
         {
@@ -342,10 +331,6 @@ public static class GhostScope
         };
         container.Scope(q);
     }
-
-    /// <summary>Sets the container the priority functions query.</summary>
-    /// <param name="container">The container.</param>
-    public static void SetPriorityContainer(Container? container) => _container = container;
 
     /// <summary>Dispatches the priority for <see cref="GhostManager.DefaultPriority"/>.</summary>
     /// <param name="obj">The object.</param>

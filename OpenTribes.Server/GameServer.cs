@@ -36,6 +36,8 @@ public sealed class GameServer
     private readonly GameState _game;
     private readonly Interpreter _in;
     private readonly NetServer _net;
+    // The $GameBase::up* weights of this server, read by the priority of its connections.
+    private readonly PriorityWeights _weights = new();
     private readonly SortedDictionary<int, Client> _clients = []; // join order by id is not guaranteed; mOrder keeps it
     private readonly List<int> _order = [];
 
@@ -55,15 +57,13 @@ public sealed class GameServer
     /// <param name="game">The game state.</param>
     /// <param name="interp">The script interpreter.</param>
     /// <param name="net">The server network.</param>
-    /// <param name="claimGlobals">True when this world talks to clients and so owns the process-wide hooks: the ghost priority container and the sound routes. A world that is only stepped, like the prediction world of a client, leaves them alone.</param>
+    /// <param name="claimGlobals">True when this world talks to clients and so owns the process-wide hooks: the sound routes. A world that is only stepped, like the prediction world of a client, leaves them alone.</param>
     public GameServer(GameState game, Interpreter interp, NetServer net, bool claimGlobals = true)
     {
         _game = game;
         _in = interp;
         _net = net;
-        GhostScope.RegisterPriorityVariables(_in);
-        if (claimGlobals)
-            GhostScope.SetPriorityContainer(_game.World);
+        GhostScope.RegisterPriorityVariables(_in, _weights);
         GhostScope.RegisterGhostPriorities();
         var hooks = new NetHooks
         {
@@ -317,6 +317,8 @@ public sealed class GameServer
         // Normal-phase scoping and priorities (docs/game-stream-ghosts.md 6).
         gm.ScopeQuery = g => GhostScope.ScopeGhosts(g, _game.World, client => _game.Players.FindHuman(client)?.Camera);
         gm.DefaultPriority = GhostScope.GhostPriority;
+        gm.PriorityContainer = _game.World;
+        gm.PriorityWeights = _weights;
         if (Environment.GetEnvironmentVariable("OT_GHOST_TRACE") == "1")
             gm.OnNewGhost = (index, obj) => TraceGhost(id, index, obj);
         gm.AddAlwaysObjects(AlwaysObjects());

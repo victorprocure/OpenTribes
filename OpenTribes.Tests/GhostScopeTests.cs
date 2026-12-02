@@ -200,6 +200,52 @@ public class GhostScopeTests
         }
     }
 
+    // Each server's connections read its own container and weights, so a second server in the process changes neither.
+    [Fact]
+    public void PriorityStateBelongsToEachManager() // #83
+    {
+        Numbers.EnterScriptFpuMode();
+        var obj = new EyeBase(new ClassContext());
+        obj.Velocity[0] = 30;
+        var near = new Container();
+        near.Add(E(obj, ObjectType.StaticType, 0, 20, 0, 2, 22, 2));
+        var far = new Container();
+        far.Add(E(obj, ObjectType.StaticType, 0, 900, 0, 2, 902, 2));
+        static GhostManager Manager(Container c, PriorityWeights w)
+        {
+            var gm = new GhostManager(2049) { PriorityContainer = c, PriorityWeights = w };
+            gm.Camera.Dir[1] = 1;
+            gm.Camera.VisibleDistance = 1000;
+            gm.Camera.Fov = 0.785f;
+            gm.Camera.SinHalfFov = 0.7071f;
+            gm.Camera.CosHalfFov = 0.7071f;
+            return gm;
+        }
+        PriorityWeights w1 = new(), w2 = new() { Distance = 2.0f, Velocity = 0.0f };
+        var a = Manager(near, w1);
+        var b = Manager(far, w2);
+        var pa = GhostScope.GhostPriority(obj, a, 0xffffffffu, 0);
+        var pb = GhostScope.GhostPriority(obj, b, 0xffffffffu, 0);
+        var ia = new PriorityInputs { Type = ObjectType.StaticType };
+        float[] boxA = [0, 20, 0, 2, 22, 2], boxB = [0, 900, 0, 2, 902, 2];
+        boxA.CopyTo(ia.Box, 0);
+        ia.Velocity[0] = 30;
+        var ib = new PriorityInputs { Type = ObjectType.StaticType };
+        boxB.CopyTo(ib.Box, 0);
+        ib.Velocity[0] = 30;
+        Assert.Equal(GhostScope.GameBasePriority(ia, a.Camera, 0, false, 0xffffffffu, 0, w1), pa);
+        Assert.Equal(GhostScope.GameBasePriority(ib, b.Camera, 0, false, 0xffffffffu, 0, w2), pb);
+        Assert.NotEqual(pa, pb);
+        // The console variables of two servers set their own weights.
+        Interpreter i1 = new(), i2 = new();
+        GhostScope.RegisterPriorityVariables(i1, w1);
+        GhostScope.RegisterPriorityVariables(i2, w2);
+        i1.Evaluate("$GameBase::upFov = 3;");
+        Assert.Equal(3.0f, w1.Fov);
+        Assert.Equal(1.0f, w2.Fov);
+        Assert.Equal(2.0f, w2.Distance);
+    }
+
     [Fact]
     public void Main()
     {
