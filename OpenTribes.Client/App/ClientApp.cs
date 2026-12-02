@@ -460,6 +460,7 @@ public sealed class ClientApp : IDisposable
         Game?.Stop();
         Game?.Dispose();
         Game = null;
+        Host.Hud = null;
         var a = address.Trim();
         if (a.StartsWith("IP:", StringComparison.OrdinalIgnoreCase))
             a = a[3..];
@@ -493,6 +494,7 @@ public sealed class ClientApp : IDisposable
             Interp.CallFunction("onConnection", ["Rejected"]);
             Game.Dispose();
             Game = null;
+            Host.Hud = null;
         }
         return ok;
     }
@@ -520,9 +522,11 @@ public sealed class ClientApp : IDisposable
     {
         Game?.Stop();
         Game?.Dispose();
+        Game = null;
+        Host.Hud = null;
         var name = file;
         string[] tries = [name, "recordings\\" + name, "recordings\\" + name + ".rec", name + ".rec"];
-        string? path = null;
+        string? path = null, tmp = null;
         foreach (var t in tries)
         {
             var host = Builtins.ResolveGamePath(Opt.Root, t);
@@ -534,9 +538,9 @@ public sealed class ClientApp : IDisposable
         }
         if (path == null && Res.Find(file) != null)
         {
-            var tmp = Path.Combine(Path.GetTempPath(), "ot-demo-" + Guid.NewGuid().ToString("N") + ".rec");
             if (Res.Read(file, out var data))
             {
+                tmp = Path.Combine(Path.GetTempPath(), "ot-demo-" + Guid.NewGuid().ToString("N") + ".rec");
                 File.WriteAllBytes(tmp, data);
                 path = tmp;
             }
@@ -544,18 +548,28 @@ public sealed class ClientApp : IDisposable
         if (path == null)
         {
             Log("PlayDemo: cannot open " + file);
-            Game = null;
             return false;
         }
         Game = new LiveGame(this);
         Play.Reset();
-        if (!Game.StartDemo(path, Interp))
+        bool ok;
+        try
+        {
+            ok = Game.StartDemo(path, Interp);
+        }
+        finally
+        {
+            // StartDemo reads the whole file, so the copy of a volume demo is not needed after it.
+            if (tmp != null)
+                File.Delete(tmp);
+        }
+        if (!ok)
         {
             Game.Dispose();
             Game = null;
-            return false;
+            Host.Hud = null;
         }
-        return true;
+        return ok;
     }
 
     private static object? _hitObj;

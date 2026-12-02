@@ -4,6 +4,7 @@
 namespace OpenTribes.Tests;
 
 using OpenTribes.Client.App;
+using OpenTribes.Core;
 using OpenTribes.Game;
 using OpenTribes.Gui;
 
@@ -74,6 +75,54 @@ public sealed class ClientAppTests : IDisposable
         File.WriteAllBytes(Path.Combine(_root, "recordings", "cut.rec"), [.. f]);
         Assert.Equal("True", Eval("playDemo(\"cut.rec\");"));
         Assert.NotNull(_app!.Game);
+    }
+
+    private static byte[] CutRecording()
+    {
+        var f = new List<byte>();
+        f.AddRange(BitConverter.GetBytes(2052u));
+        f.AddRange(BitConverter.GetBytes(2048u));
+        f.AddRange(BitConverter.GetBytes(10u));
+        f.AddRange([0xff, 9, 0, 1, 2]);              // a packet record cut off
+        return [.. f];
+    }
+
+    [Fact]
+    public void FailedDemoAfterAPlayingOneClearsTheHud() // #61
+    {
+        Boot();
+        Directory.CreateDirectory(Path.Combine(_root, "recordings"));
+        File.WriteAllBytes(Path.Combine(_root, "recordings", "cut.rec"), CutRecording());
+        File.WriteAllBytes(Path.Combine(_root, "recordings", "tiny.rec"), [1, 2, 3]);
+        Assert.Equal("True", Eval("playDemo(\"cut.rec\");"));
+        Assert.NotNull(_app!.Host.Hud);
+        Assert.Equal("False", Eval("playDemo(\"tiny.rec\");"));
+        Assert.Null(_app.Game);
+        Assert.Null(_app.Host.Hud);
+    }
+
+    [Fact]
+    public void RejectedConnectAfterADemoClearsTheHud() // #61
+    {
+        Boot();
+        Directory.CreateDirectory(Path.Combine(_root, "recordings"));
+        File.WriteAllBytes(Path.Combine(_root, "recordings", "cut.rec"), CutRecording());
+        Assert.Equal("True", Eval("playDemo(\"cut.rec\");"));
+        Assert.False(_app!.Connect("192.0.2.1:28001"));
+        Assert.Null(_app.Game);
+        Assert.Null(_app.Host.Hud);
+    }
+
+    [Fact]
+    public void DemoFromAVolumeLeavesNoTempFile() // #61
+    {
+        Fixtures.PutVol(Path.Combine(_root, "base", "demos.vol"), [("voldemo.rec", ByteString.FromBytes(CutRecording()))]);
+        Boot();
+        Assert.True(_app!.Res.AddVolume("demos.vol"));
+        var before = Directory.GetFiles(Path.GetTempPath(), "ot-demo-*.rec").Length;
+        Assert.Equal("True", Eval("playDemo(\"voldemo.rec\");"));
+        Assert.NotNull(_app.Game);
+        Assert.Equal(before, Directory.GetFiles(Path.GetTempPath(), "ot-demo-*.rec").Length);
     }
 
     [Fact]
