@@ -684,6 +684,17 @@ public class ShapeRenderTests
         Assert.Equal(17, mid.Length);
     }
 
+    [Theory] // #88: 0046b04c shifts by segmentDivisions & 0x1f
+    [InlineData(9, 513)]
+    [InlineData(20, 1048577)]
+    [InlineData(33, 3)]
+    [InlineData(32, 2)]
+    [InlineData(21, 1048577)]
+    [InlineData(31, 1048577)]
+    [InlineData(-1, 1048577)]
+    public void BoltDivisionsAreMaskedLikeTheStockShiftAndBoundedAt20(int divisions, int points) =>
+        Assert.Equal(points, Beams.BoltPoints([0.0, 0, 0], [0.0, 40, 0], divisions, 0.15, new Random(1)).Length);
+
     // ---- SR 4.8 weather ----
 
     [Fact]

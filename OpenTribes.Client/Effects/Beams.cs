@@ -8,6 +8,10 @@ using OpenTribes.Platform.Gfx;
 /// <remarks>docs/shapes-render.md 4.7. The blend follows the bitmap attributes (add, subtract or texture alpha), fullbright, depth test without depth write. The bolt jitter is random on the stock client too, so only the look matches (spec Q12).</remarks>
 public static class Beams
 {
+    /// <summary>The most splits a bolt makes: 2^20 + 1 points.</summary>
+    /// <remarks>Security bound, not stock. Stock shifts by <c>segmentDivisions &amp; 0x1f</c> (0046b04c), so above 20 it allocates millions of points per bolt and 31 gives a negative count.</remarks>
+    public const int MaxDivisions = 20;
+
     /// <summary>Builds a jittered polyline of 2^n + 1 points from one end to the other.</summary>
     /// <param name="a">The start point.</param>
     /// <param name="b">The end point.</param>
@@ -15,10 +19,10 @@ public static class Beams
     /// <param name="bias">The share of the split segment length that a midpoint moves sideways at most (Lightning <c>displaceBias</c>).</param>
     /// <param name="rng">The random source for the displacement.</param>
     /// <returns>The points, each as x, y, z.</returns>
-    /// <remarks>Each midpoint is displaced perpendicular to the beam by up to <paramref name="bias"/> times the length of the segment it splits.</remarks>
+    /// <remarks>Each midpoint is displaced perpendicular to the beam by up to <paramref name="bias"/> times the length of the segment it splits. The split count is <paramref name="divisions"/> masked to its low 5 bits as the stock shift does (0046b04c), at most <see cref="MaxDivisions"/>.</remarks>
     public static double[][] BoltPoints(double[] a, double[] b, int divisions, double bias, Random rng)
     {
-        divisions = Math.Clamp(divisions, 0, 8);
+        divisions = Math.Min(divisions & 0x1f, MaxDivisions);
         var n = (1 << divisions) + 1;
         var pts = new double[n][];
         pts[0] = (double[])a.Clone();
