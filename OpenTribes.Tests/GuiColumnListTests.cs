@@ -349,6 +349,66 @@ public class ServerListSortTests // #91
         Assert.Equal(["B", "A"], Names(l));
         Assert.True(l.Servers[0].Buddy);
     }
+
+    private static List<string> Blits(GuiFixture fx)
+    {
+        var dev = new GuiShellBorderTests.BlitDev();
+        fx.Canvas.Render(dev);
+        return [.. dev.Calls.Where(c => c.StartsWith("blit ", StringComparison.Ordinal))];
+    }
+
+    [Fact]
+    public void TheSortedColumnHeaderShowsTheArrowOfItsDirection() // #92
+    {
+        var (fx, l) = Make();
+        // Piece i is (20 + i) wide and (30 + i) high, piece 0 3 wide, so the ascending arrow keeps 34 + 3 + 2 = 39 pixels free.
+        var a = new Platform.Gfx.PbmaArray { BitmapCount = 20 };
+        for (var i = 0; i < 20; i++)
+            a.Bitmaps.Add(new Platform.Gfx.PbmpBitmap { Width = i == 0 ? 3 : 20 + i, Height = 30 + i });
+        fx.Host.SetArray("ShellCHeaderCtrl.pba", a);
+        l.AddServer(Row(1, "A", 5));
+        Assert.DoesNotContain(Blits(fx), c => c.StartsWith("blit 34x44", StringComparison.Ordinal) || c.StartsWith("blit 32x42", StringComparison.Ordinal));
+        Left(fx, l, NameX);
+        // The name column is 105 wide from 158: the arrow is at 50 + 1 + 158 + 105 - 39, half of the 23 pixel header down.
+        Assert.Contains("blit 34x44 275,123", Blits(fx));
+        Left(fx, l, NameX);
+        Assert.Contains("blit 32x42 277,123", Blits(fx));
+    }
+
+    [Fact]
+    public void AServerOfAnotherVersionCannotBeSelected() // #93
+    {
+        var (fx, l) = Make();
+        l.AddServer(Row(1, "A", 5));
+        l.AddServer(new GuiServerList.Server(2, "B", "IP:1.2.3.4:2", "2.0", 5, false) { Compatible = false });
+        l.AddServer(Row(3, "C", 5));
+        l.Select(0, false);
+        var rowY = Oy + 23 + l.RowHeight + 2;
+        l.MsDown(new GuiEvent { X = Ox + NameX, Y = rowY, ClickCount = 1 });
+        Assert.Equal(0, l.Selected);
+        l.MsDown(new GuiEvent { X = Ox + NameX, Y = rowY + l.RowHeight, ClickCount = 1 });
+        Assert.Equal(2, l.Selected);
+        l.KeyDown(new GuiEvent { Scan = 0xc8 });   // up steps over B
+        Assert.Equal(0, l.Selected);
+        l.KeyDown(new GuiEvent { Scan = 0xd0 });
+        Assert.Equal(2, l.Selected);
+    }
+
+    [Fact]
+    public void TheSortIsWrittenToTheJGSortPrefsEveryFrame() // #94
+    {
+        var (fx, l) = Make();
+        fx.Host.SetVar("$pref::JGSortColumn", "7");
+        fx.Frame();
+        Assert.Equal("-1", fx.Host.GetVar("$pref::JGSortColumn"));
+        Assert.Equal("False", fx.Host.GetVar("$pref::JGSortAscend"));
+        Left(fx, l, NameX);
+        Right(fx, l, PingX);
+        Assert.Equal("3", fx.Host.GetVar("$pref::JGSortColumn"));
+        Assert.Equal("True", fx.Host.GetVar("$pref::JGSortAscend"));
+        Assert.Equal("4", fx.Host.GetVar("$pref::JGSortColumnSecond"));
+        Assert.Equal("True", fx.Host.GetVar("$pref::JGSortAscendSecond"));
+    }
 }
 
 public class ServerListRowTests

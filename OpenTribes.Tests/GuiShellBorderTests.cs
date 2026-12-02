@@ -5,7 +5,7 @@ using OpenTribes.Platform.Gfx;
 
 public class GuiShellBorderTests
 {
-    private sealed class BlitDev : IGfxDevice
+    internal sealed class BlitDev : IGfxDevice
     {
         public List<string> Calls { get; } = [];
         public int Width => 640;

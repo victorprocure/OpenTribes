@@ -142,12 +142,17 @@ public class GuiList : GuiActive
             H = Math.Max(pc.H, Entries.Count * RowHeight);
     }
 
+    /// <summary>Returns the row at a local y.</summary>
+    /// <param name="ly">The local y.</param>
+    /// <returns>The row index. A value outside the rows selects nothing.</returns>
+    protected virtual int RowAt(int ly) => ly / RowHeight;
+
     /// <inheritdoc/>
     public override bool MsDown(GuiEvent e)
     {
         var r = base.MsDown(e);
         var (_, ly) = GlobalToLocal(e.X, e.Y);
-        var row = ly / RowHeight;
+        var row = RowAt(ly);
         if (Active && row >= 0 && row < Entries.Count)
         {
             Select(row);
@@ -161,7 +166,7 @@ public class GuiList : GuiActive
     protected override void Action() { }
 
     /// <inheritdoc/>
-    /// <remarks>Follows ArrayCtrl key down (0053d4dc): an inactive control passes every key on. Up (0xc8), left (0xcb), right (0xcd) and down (0xd0) step the selected cell by one in that direction and the first cell that accepts the selection takes it (every row of this single column list does). With no selected cell any of the four keys selects the first row. A step that leaves the grid does nothing. The other keys go to the ActiveCtrl handler.</remarks>
+    /// <remarks>Follows ArrayCtrl key down (0053d4dc): an inactive control passes every key on. Up (0xc8), left (0xcb), right (0xcd) and down (0xd0) step the selected cell in that direction until a cell accepts the selection (<see cref="Accepts"/>). With no selected cell any of the four keys tries the first row. A step that leaves the grid does nothing. The other keys go to the ActiveCtrl handler.</remarks>
     public override bool KeyDown(GuiEvent e)
     {
         if (!Active)
@@ -195,9 +200,16 @@ public class GuiList : GuiActive
             Select(0);
             return true;
         }
-        int col = dx, row = Selected + dy;
-        if (col == 0 && row >= 0 && row < Entries.Count)
-            Select(row);
+        if (dx != 0)
+            return true;
+        for (var row = Selected + dy; row >= 0 && row < Entries.Count; row += dy)
+        {
+            if (Accepts(row))
+            {
+                Select(row);
+                break;
+            }
+        }
         return true;
     }
 

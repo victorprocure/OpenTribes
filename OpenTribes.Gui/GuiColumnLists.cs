@@ -105,10 +105,9 @@ public abstract class GuiColumnList : GuiList
         H = HeaderH + (RowCount * RowHeight);
     }
 
-    /// <summary>Returns the row at a local y.</summary>
-    /// <param name="ly">The local y.</param>
-    /// <returns>The row index, -1 for none.</returns>
-    protected int RowAt(int ly)
+    /// <inheritdoc/>
+    /// <remarks>The rows start below the header.</remarks>
+    protected override int RowAt(int ly)
     {
         var h = HeaderH;
         if (ly < h)
@@ -131,19 +130,6 @@ public abstract class GuiColumnList : GuiList
     {
         HoverRow = -1;
         return base.MsLeave(e);
-    }
-
-    /// <inheritdoc/>
-    public override bool MsDown(GuiEvent e)
-    {
-        if (!Active)
-            return base.MsDown(e);
-        var r = base.MsDown(e);
-        var (_, ly) = GlobalToLocal(e.X, e.Y);
-        var row = RowAt(ly);
-        if (row >= 0)
-            Select(row);
-        return r;
     }
 
     // ---- drawing ----
@@ -173,7 +159,13 @@ public abstract class GuiColumnList : GuiList
             p.Line(gx, gy + H - 1, gx + W - 1, gy + H - 1, off ? LineOff : LineOn);
     }
 
+    /// <summary>Gets the column the rows are sorted by, an index in <see cref="Columns"/>, or -1 (+0x230). The header marks it with an arrow.</summary>
+    protected virtual int HeaderSortColumn => -1;
+    /// <summary>Gets a value that is true when the sorted column sorts ascending (+0x22e).</summary>
+    protected virtual bool HeaderSortAscending => false;
+
     /// <summary>Draws the header, which stays at the top of the scroll's view: x and y are the parent's origin, its columns follow the list (004b3e1c).</summary>
+    /// <remarks>The sorted column takes the arrow of ShellCHeaderCtrl.pba (tag 170007): piece 14 ascending, 12 descending, one more when the list is disabled. The arrow and piece 0 (1 disabled) plus two pixels are kept free at the right of the column, the title is cut to the rest, and the arrow is drawn there with its top at half the header height when the column is wider than that.</remarks>
     private void DrawHeader(GuiPaint p, int ox, int oy, int gx, bool off)
     {
         var hh = HeaderH;
@@ -190,13 +182,28 @@ public abstract class GuiColumnList : GuiList
             p.Line(x, oy, x, oy + hh, off ? LineOff : LineOn);
         }
         var font = HeadFont(off);
-        x = gx + 1;
-        foreach (var c in Columns)
+        var sort = HeaderSortColumn;
+        PbmpBitmap? arrow = null;
+        var reserve = 0;
+        if (sort >= 0 && Host?.ArrayByName("ShellCHeaderCtrl.pba") is { Bitmaps.Count: > 15 } a)
         {
+            arrow = a.Bitmaps[(HeaderSortAscending ? 14 : 12) + (off ? 1 : 0)];
+            reserve = arrow.Width + a.Bitmaps[off ? 1 : 0].Width + 2;
+        }
+        x = gx + 1;
+        for (var i = 0; i < Columns.Count; ++i)
+        {
+            var c = Columns[i];
             if (!c.Visible)
                 continue;
-            if (c.HeaderTag >= 0 && Host?.TagText((uint)c.HeaderTag) is string t)
-                DrawCellText(p, font, true, true, c.Width - 4, hh, x + 2, oy, t);
+            if (c.HeaderTag >= 0)
+            {
+                var marked = arrow != null && i == sort;
+                if (Host?.TagText((uint)c.HeaderTag) is string t)
+                    DrawCellText(p, font, true, true, c.Width - 2 - (marked ? reserve : 2), hh, x + 2, oy, t);
+                if (marked && reserve < c.Width)
+                    p.Bitmap(arrow, x + c.Width - reserve, oy + (hh / 2));
+            }
             x += c.Width;
         }
         p.Outline(ox, oy, pw, hh, off ? LineOff : LineOn);
@@ -1140,9 +1147,48 @@ public sealed class GuiServerList : GuiColumnList
     /// <remarks>Follows 004c7b98: when marked, the buddy flags are worked out again and the rows are sorted by the primary column, the selection kept by address.</remarks>
     public override void PreRender()
     {
+        ExportSort();
         if (ResortNeeded)
             SortRows();
         base.PreRender();
+    }
+
+    /// <inheritdoc/>
+    protected override int HeaderSortColumn => SortColumn;
+    /// <inheritdoc/>
+    protected override bool HeaderSortAscending => SortAscending;
+
+    /// <inheritdoc/>
+    /// <remarks>Follows 004c683c: a server of another major version (<see cref="Server.Compatible"/> false) refuses the selection, so a click on it keeps the old selection and the arrow keys step over it.</remarks>
+    protected override bool Accepts(int row) => row < 0 || (row < _servers.Count && _servers[row].Compatible);
+
+    // The JGSort pref texts and the values they were made from, so a frame with an unchanged sort formats nothing.
+    private readonly string?[] _sortPrefText = new string?[4];
+    private readonly int[] _sortPrefValue = new int[4];
+
+    // 004c7b98 copies the sort into the four globals bound to $pref::JGSortColumn, JGSortAscend, JGSortColumnSecond and
+    // JGSortAscendSecond (int, bool, int, bool; bound on wake by 004c6abc) at every call. Nothing reads them back, so the
+    // saved prefs never restore a sort. A script write is overwritten on the next frame, as the bound globals are.
+    private void ExportSort()
+    {
+        if (Host == null)
+            return;
+        PutPref(0, "$pref::JGSortColumn", SortColumn, false);
+        PutPref(1, "$pref::JGSortAscend", SortAscending ? 1 : 0, true);
+        PutPref(2, "$pref::JGSortColumnSecond", SortColumn2, false);
+        PutPref(3, "$pref::JGSortAscendSecond", SortAscending2 ? 1 : 0, true);
+    }
+
+    private void PutPref(int slot, string name, int value, bool isBool)
+    {
+        if (_sortPrefText[slot] == null || _sortPrefValue[slot] != value)
+        {
+            _sortPrefValue[slot] = value;
+            _sortPrefText[slot] = isBool ? (value != 0 ? "True" : "False") : Numbers.FormatInt(value);
+        }
+        var text = _sortPrefText[slot]!;
+        if (!string.Equals(Host!.GetVar(name), text, StringComparison.Ordinal))
+            Host.SetVar(name, text);
     }
 
     /// <inheritdoc/>
