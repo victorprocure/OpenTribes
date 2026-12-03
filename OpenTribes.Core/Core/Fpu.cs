@@ -2,6 +2,8 @@ namespace OpenTribes.Core;
 
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 /// <summary>Emulates the original's floating point rounding mode. C# has no rounding mode, so the mode is the flag <see cref="TowardZero"/> and toward-zero results are computed in software from the nearest result and its exact error.</summary>
 /// <remarks>Port of the rounding-mode parts of the portable truncating build (src/core/ldouble.hpp with OT_PORTABLE_TRUNCATE, the Chop guard and x87::f32 of src/world/collision.cpp, docs/portable-float.md 1). The Chop guards, <see cref="EnterChop"/> and the float-to-int conversion set the mode, and every double operation, strtod, float store and printf digit generation follows it.</remarks>
@@ -9,6 +11,20 @@ public static class Fpu
 {
     /// <summary>The current rounding mode of the C++ process: true for FE_TOWARDZERO, false for FE_TONEAREST (the start-up mode).</summary>
     public static bool TowardZero { get; set; }
+
+    /// <summary>True on a CPU whose default NaN has the sign bit clear (ARM). x86, which the original ran on, sets it, so <c>0/0</c> prints <c>-NAN</c> there.</summary>
+    /// <remarks>A static readonly flag: the JIT folds it, so on x86 the NaN checks below compile away.</remarks>
+    public static readonly bool PositiveDefaultNan = RuntimeInformation.ProcessArchitecture is Architecture.Arm64 or Architecture.Arm or Architecture.Armv6;
+
+    // A NaN made from operands that are not NaN takes the sign of the x86 default NaN. A NaN operand propagates with its own
+    // sign on both CPUs, so that result is left alone.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static double Made(double r, double a, double b) =>
+        PositiveDefaultNan && double.IsNaN(r) && !double.IsNaN(a) && !double.IsNaN(b) ? double.CopySign(r, -1.0) : r;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float Made(float r, float a, float b) =>
+        PositiveDefaultNan && float.IsNaN(r) && !float.IsNaN(a) && !float.IsNaN(b) ? float.CopySign(r, -1f) : r;
 
     /// <summary>Switches to toward-zero rounding, as <c>fesetround(kChopMode)</c> does in the script start-up and float-to-int paths.</summary>
     public static void EnterChop() => TowardZero = true;
@@ -172,26 +188,26 @@ public static class Fpu
     /// <param name="a">The first operand.</param>
     /// <param name="b">The second operand.</param>
     /// <returns>The sum.</returns>
-    public static double Add(double a, double b) => TowardZero ? AddChop(a, b) : a + b;
+    public static double Add(double a, double b) => Made(TowardZero ? AddChop(a, b) : a + b, a, b);
     /// <summary>Subtracts two doubles in the current rounding mode.</summary>
     /// <param name="a">The minuend.</param>
     /// <param name="b">The subtrahend.</param>
     /// <returns>The difference.</returns>
-    public static double Sub(double a, double b) => TowardZero ? SubChop(a, b) : a - b;
+    public static double Sub(double a, double b) => Made(TowardZero ? SubChop(a, b) : a - b, a, b);
     /// <summary>Multiplies two doubles in the current rounding mode.</summary>
     /// <param name="a">The first factor.</param>
     /// <param name="b">The second factor.</param>
     /// <returns>The product.</returns>
-    public static double Mul(double a, double b) => TowardZero ? MulChop(a, b) : a * b;
+    public static double Mul(double a, double b) => Made(TowardZero ? MulChop(a, b) : a * b, a, b);
     /// <summary>Divides two doubles in the current rounding mode.</summary>
     /// <param name="a">The dividend.</param>
     /// <param name="b">The divisor.</param>
     /// <returns>The quotient.</returns>
-    public static double Div(double a, double b) => TowardZero ? DivChop(a, b) : a / b;
+    public static double Div(double a, double b) => Made(TowardZero ? DivChop(a, b) : a / b, a, b);
     /// <summary>Takes a square root in the current rounding mode.</summary>
     /// <param name="a">The operand.</param>
     /// <returns>The root.</returns>
-    public static double Sqrt(double a) => TowardZero ? SqrtChop(a) : Math.Sqrt(a);
+    public static double Sqrt(double a) => Made(TowardZero ? SqrtChop(a) : Math.Sqrt(a), a, 0);
 
     /// <summary>Converts a double to float in the current rounding mode, like the plain float store in the C++ (math_commands.cpp f32, script float conversions).</summary>
     /// <param name="d">The value to store.</param>
@@ -203,26 +219,26 @@ public static class Fpu
     /// <param name="b">The second operand.</param>
     /// <returns>The sum.</returns>
     /// <remarks>All four single-precision operations compute the double result rounded toward zero and then store it toward zero. Both roundings truncate, so the result is the toward-zero float result.</remarks>
-    public static float AddF(float a, float b) => TowardZero ? F32Chop(AddChop(a, b)) : a + b;
+    public static float AddF(float a, float b) => Made(TowardZero ? F32Chop(AddChop(a, b)) : a + b, a, b);
     /// <summary>Subtracts two floats like the C++ SSE single operation. See <see cref="AddF"/>.</summary>
     /// <param name="a">The minuend.</param>
     /// <param name="b">The subtrahend.</param>
     /// <returns>The difference.</returns>
-    public static float SubF(float a, float b) => TowardZero ? F32Chop(SubChop(a, b)) : a - b;
+    public static float SubF(float a, float b) => Made(TowardZero ? F32Chop(SubChop(a, b)) : a - b, a, b);
     /// <summary>Multiplies two floats like the C++ SSE single operation. See <see cref="AddF"/>.</summary>
     /// <param name="a">The first factor.</param>
     /// <param name="b">The second factor.</param>
     /// <returns>The product.</returns>
-    public static float MulF(float a, float b) => TowardZero ? F32Chop(MulChop(a, b)) : a * b;
+    public static float MulF(float a, float b) => Made(TowardZero ? F32Chop(MulChop(a, b)) : a * b, a, b);
     /// <summary>Divides two floats like the C++ SSE single operation. See <see cref="AddF"/>.</summary>
     /// <param name="a">The dividend.</param>
     /// <param name="b">The divisor.</param>
     /// <returns>The quotient.</returns>
-    public static float DivF(float a, float b) => TowardZero ? F32Chop(DivChop(a, b)) : a / b;
+    public static float DivF(float a, float b) => Made(TowardZero ? F32Chop(DivChop(a, b)) : a / b, a, b);
     /// <summary>Takes a single-precision square root like <c>sqrtf</c> (SSE <c>sqrtss</c> under the current mode).</summary>
     /// <param name="a">The operand.</param>
     /// <returns>The root.</returns>
-    public static float SqrtF(float a) => TowardZero ? F32Chop(SqrtChop(a)) : MathF.Sqrt(a);
+    public static float SqrtF(float a) => Made(TowardZero ? F32Chop(SqrtChop(a)) : MathF.Sqrt(a), a, 0f);
 
     /// <summary>Converts a double to the float nearest to it, stepped one ulp toward zero when its magnitude exceeds that of <paramref name="d"/>. This is <c>float(x)</c> under FE_TOWARDZERO.</summary>
     /// <param name="d">The value to convert.</param>
