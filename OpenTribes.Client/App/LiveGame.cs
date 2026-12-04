@@ -201,9 +201,86 @@ public sealed class LiveGame : IDisposable
         _app.InitSecondaryHooks(this);
         interp.CallFunction("onConnection", ["Accepted"]);
         // Advance through initial loading packets so the scene builds without waiting at the loading screen.
+        ResetDemoCameraSmoothing();
         if (playback.StartMs > 0)
             playback.Seek(playback.StartMs);
         return true;
+    }
+
+    private DemoRender.CameraPose? _camPrev;
+    private DemoRender.CameraPose? _camCurr;
+    private double _camPrevMs;
+    private double _camCurrMs;
+    private double _camSpanMs = 64.0;
+
+    private void ResetDemoCameraSmoothing()
+    {
+        _camPrev = null;
+        _camCurr = null;
+        _camPrevMs = 0;
+        _camCurrMs = 0;
+        _camSpanMs = 64.0;
+    }
+
+    private static double Lerp(double a, double b, double t) => a + ((b - a) * t);
+
+    private static double LerpAngleDeg(double a, double b, double t)
+    {
+        double diff = ((b - a + 540.0) % 360.0) - 180.0;
+        return a + (diff * t);
+    }
+
+    private static DemoRender.CameraPose BlendPose(DemoRender.CameraPose a, DemoRender.CameraPose b, double t) =>
+        new(Lerp(a.X, b.X, t), Lerp(a.Y, b.Y, t), Lerp(a.Z, b.Z, t),
+            LerpAngleDeg(a.YawDeg, b.YawDeg, t), Lerp(a.PitchDeg, b.PitchDeg, t),
+            b.FirstPerson, b.ControlGhost, LerpAngleDeg(a.RollDeg, b.RollDeg, t));
+
+    private DemoRender.CameraPose SmoothDemoPose(DemoRender.CameraPose raw)
+    {
+        if (Demo == null || Demo.Paused)
+        {
+            _camPrev = raw;
+            _camCurr = raw;
+            _camPrevMs = Demo?.ClockMs ?? 0;
+            _camCurrMs = _camPrevMs;
+            return raw;
+        }
+        double nowMs = Demo.ClockMs;
+        if (_camCurr is not { } cur || _camPrev is not { } prev ||
+            cur.ControlGhost != raw.ControlGhost || cur.FirstPerson != raw.FirstPerson)
+        {
+            _camPrev = raw;
+            _camCurr = raw;
+            _camPrevMs = nowMs;
+            _camCurrMs = nowMs;
+            _camSpanMs = 64.0;
+            return raw;
+        }
+        double dx = raw.X - cur.X, dy = raw.Y - cur.Y, dz = raw.Z - cur.Z;
+        if ((dx * dx) + (dy * dy) + (dz * dz) > 400.0)
+        {
+            _camPrev = raw;
+            _camCurr = raw;
+            _camPrevMs = nowMs;
+            _camCurrMs = nowMs;
+            return raw;
+        }
+        bool changed = Math.Abs(dx) > 1e-5 || Math.Abs(dy) > 1e-5 || Math.Abs(dz) > 1e-5 ||
+                       Math.Abs(raw.YawDeg - cur.YawDeg) > 1e-4 || Math.Abs(raw.PitchDeg - cur.PitchDeg) > 1e-4;
+        if (changed)
+        {
+            double curT = Math.Clamp((nowMs - _camPrevMs) / Math.Max(16.0, _camSpanMs), 0.0, 1.0);
+            _camPrev = BlendPose(prev, cur, curT);
+            double span = nowMs - _camCurrMs;
+            if (span is > 8.0 and < 250.0)
+                _camSpanMs = (_camSpanMs * 0.5) + (span * 0.5);
+            _camPrevMs = nowMs;
+            _camCurrMs = nowMs;
+            _camCurr = raw;
+            return _camPrev.Value;
+        }
+        double t = Math.Clamp((nowMs - _camPrevMs) / Math.Max(16.0, _camSpanMs), 0.0, 1.0);
+        return BlendPose(prev, cur, t);
     }
 
     /// <summary>Gets the most recently selected or active demo event message, or empty.</summary>
@@ -216,6 +293,8 @@ public sealed class LiveGame : IDisposable
         if (Demo == null)
             return;
         _tickCarry = 0;
+        ResetDemoCameraSmoothing();
+        _app.Sound?.StopAll();
         var savedAudio = Model?.Audio;
         if (Model != null)
             Model.Audio = null;
@@ -272,6 +351,8 @@ public sealed class LiveGame : IDisposable
             return;
         }
         Demo.Paused = !Demo.Paused;
+        if (Demo.Paused)
+            _app.Sound?.StopAll();
     }
 
     /// <summary>Steps the active demo by a number of 32 ms ticks.</summary>
@@ -291,6 +372,8 @@ public sealed class LiveGame : IDisposable
     {
         if (Demo == null)
             return;
+        ResetDemoCameraSmoothing();
+        _app.Sound?.StopAll();
         var savedAudio = Model?.Audio;
         if (Model != null)
             Model.Audio = null;
@@ -425,10 +508,28 @@ public sealed class LiveGame : IDisposable
             FeedControlVehicle();
             FeedControlTurret();
             FeedControlImages();
-            if (Demo == null || !Demo.Paused)
+            if (Demo != null)
             {
-                double scale = Demo?.Speed ?? 1.0;
-                _tickCarry += ((now - prev) / 1000.0) * scale;
+                if (!Demo.Paused)
+                {
+                    // Advance continuously each display frame to avoid 31 Hz judder on 60/120/144 Hz monitors.
+                    double remaining = Math.Min(0.25, ((now - prev) / 1000.0) * Demo.Speed);
+                    FeedControlPlayer();
+                    while (remaining > 1e-6)
+                    {
+                        double step = Math.Min(0.032, remaining);
+                        Model!.Tick(step);
+                        remaining -= step;
+                    }
+                }
+                else
+                {
+                    FeedControlPlayer();
+                }
+            }
+            else
+            {
+                _tickCarry += (now - prev) / 1000.0;
                 int steps = 0;
                 while (_tickCarry >= 0.032 && steps < 8)
                 {
@@ -439,10 +540,6 @@ public sealed class LiveGame : IDisposable
                 }
                 if (_tickCarry > 0.256)
                     _tickCarry = 0;
-            }
-            else
-            {
-                FeedControlPlayer();
             }
         }
     }
@@ -633,6 +730,8 @@ public sealed class LiveGame : IDisposable
         // stays at the last pose instead of the turret origin or no frame.
         if (World.Psc.ControlClass == "Turret" && World.Psc.ControlGhost >= 0 && pose == null)
             return _lastPose;
+        if (IsDemo && pose is { } rawDemoPose)
+            pose = SmoothDemoPose(rawDemoPose);
         _lastPose = pose ?? _lastPose;
         return pose;
     }
@@ -858,7 +957,7 @@ public sealed class LiveGame : IDisposable
     /// <summary>Moves the listener to the camera (step F15).</summary>
     public void UpdateSound()
     {
-        if (_audio == null)
+        if (_audio == null || Demo is { Paused: true })
             return;
         var c = Camera();
         if (c is { } pose)

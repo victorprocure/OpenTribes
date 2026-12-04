@@ -748,7 +748,7 @@ public sealed class ClientApp : IDisposable
         // F15: sound.
         var dt = Math.Max(0, (now - _lastFrameMs) / 1000.0);
         _lastFrameMs = now;
-        if (Sound != null)
+        if (Sound != null && Game?.Demo is not { Paused: true })
         {
             Game?.UpdateSound();
             Sound.Tick(now);
@@ -990,6 +990,8 @@ public sealed class ClientApp : IDisposable
         return ((int)Math.Round(wx * sx), (int)Math.Round(wy * sy));
     }
 
+    private readonly HashSet<uint> _consumedDemoKeys = [];
+
     private void PumpEvents()
     {
         if (Win == null)
@@ -1005,8 +1007,13 @@ public sealed class ClientApp : IDisposable
                     break;
                 case Sdl3.EventKeyDown:
                 case Sdl3.EventKeyUp:
-                    if (demoHudActive && ev.Type == Sdl3.EventKeyDown && DemoHud.HandleKey(Game!, ev.Scancode, ev.Mod, ev.Repeat != 0))
+                    if (ev.Type == Sdl3.EventKeyUp && _consumedDemoKeys.Remove(ev.Scancode))
                         break;
+                    if (demoHudActive && ev.Type == Sdl3.EventKeyDown && DemoHud.HandleKey(Game!, ev.Scancode, ev.Mod, ev.Repeat != 0))
+                    {
+                        _consumedDemoKeys.Add(ev.Scancode);
+                        break;
+                    }
                     if (ev.Type == Sdl3.EventKeyDown && ev.Repeat != 0)
                         break;
                     InjectKey(ScanCodeMap.FromSdl((int)ev.Scancode), ev.Type == Sdl3.EventKeyDown);
@@ -1082,15 +1089,18 @@ public sealed class ClientApp : IDisposable
     /// <summary>Shuts the client down (client-app.md 6.2).</summary>
     public void Shutdown()
     {
-        try
+        if (Opt.ViewDemo == null)
         {
-            Interp.Evaluate("GuiLoadContentCtrl(MainWindow, \"gui\\\\quit.gui\");");
-            if (Interp.HasFunction("onExit"))
-                Interp.CallFunction("onExit", []);
-        }
-        catch (Exception e)
-        {
-            Log("shutdown: " + e.Message);
+            try
+            {
+                Interp.Evaluate("GuiLoadContentCtrl(MainWindow, \"gui\\\\quit.gui\");");
+                if (Interp.HasFunction("onExit"))
+                    Interp.CallFunction("onExit", []);
+            }
+            catch (Exception e)
+            {
+                Log("shutdown: " + e.Message);
+            }
         }
         if (Opt.ReportUnknown)
         {

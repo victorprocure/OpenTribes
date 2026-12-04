@@ -4,7 +4,7 @@ using System.Globalization;
 using OpenTribes.Client.Scene;
 using OpenTribes.Platform.Gfx;
 
-/// <summary>Draws the bottom demo transport bar and handles mouse scrubbing and VLC/CNQ3 hotkeys.</summary>
+/// <summary>Draws the bottom demo transport bar as a cached RGBA surface and handles mouse scrubbing and VLC/CNQ3 hotkeys.</summary>
 public sealed class DemoHudOverlay
 {
     private readonly record struct ButtonRect(string Id, string Label, int X, int Y, int W, int H);
@@ -15,6 +15,17 @@ public sealed class DemoHudOverlay
     private int _lastW, _lastH;
     private int _mouseX = -1, _mouseY = -1;
     private bool _dragging;
+
+    // Cached 32-bit RGBA textures so the HUD renders in 1-2 draw calls instead of thousands.
+    private PbmpBitmap? _barBmp;
+    private string _barCacheKey = "";
+    private PbmpBitmap? _tipBmp;
+    private string _tipCacheKey = "";
+    private int _tipX, _tipY;
+    private DemoPlayback? _cachedDemo;
+    private int _cachedTrackW;
+    private byte[] _trackBuckets = [];
+    private int _maCount, _capCount, _killCount, _deathCount;
 
     /// <summary>True when the bottom HUD bar is visible.</summary>
     public bool Visible { get; set; } = true;
@@ -33,7 +44,7 @@ public sealed class DemoHudOverlay
         switch (scancode)
         {
             case 44: // Space
-            case 19: // P
+            case 14: // K
                 if (repeat) return true;
                 game.ToggleDemoPause();
                 return true;
@@ -59,11 +70,13 @@ public sealed class DemoHudOverlay
                 if (repeat) return true;
                 game.ChangeDemoSpeed(1);
                 return true;
+            case 30: // 1
             case 42: // Backspace
                 if (repeat) return true;
                 game.ResetDemoSpeed();
                 return true;
             case 5:  // B
+            case 19: // P
             case 75: // PageUp
                 if (repeat) return true;
                 game.JumpDemoEvent(-1, shift ? 0 : 3000);
@@ -128,7 +141,7 @@ public sealed class DemoHudOverlay
         if (!down)
         {
             if (!_dragging)
-                return false;
+                return Visible && InsideBar(px, py);
             _dragging = false;
             return true;
         }
@@ -153,7 +166,7 @@ public sealed class DemoHudOverlay
         return InsideBar(px, py);
     }
 
-    /// <summary>Draws the bottom demo transport bar and event markers.</summary>
+    /// <summary>Draws the bottom demo transport bar and event markers in 1-2 cached texture blits.</summary>
     /// <param name="dev">The graphics device.</param>
     /// <param name="game">The active live game.</param>
     public void Render(IGfxDevice dev, LiveGame? game)
@@ -165,84 +178,33 @@ public sealed class DemoHudOverlay
         _lastH = dev.Height;
         int scale = dev.Width >= 1100 ? 2 : 1;
         ComputeLayout(dev.Width, dev.Height, demo);
+        EnsureTrackBuckets(demo);
 
-        // Panel background and border.
-        dev.FillRectRgb(new GfxRect(_barX, _barY, _barX + _barW, _barY + _barH), 14, 19, 22, 0.86f);
-        dev.FillRectRgb(new GfxRect(_barX, _barY, _barX + _barW, _barY + 1), 76, 128, 114, 0.90f);
-
-        int pad = 8 * scale;
-        int y1 = _barY + (5 * scale);
-        int x = _barX + pad;
-
-        // Status badge (PLAY / PAUSED).
-        string state = demo.Paused ? "PAUSED" : "PLAY";
-        int badgeW = Measure(state, scale) + (8 * scale);
-        int badgeH = (7 * scale) + (4 * scale);
-        if (demo.Paused)
-            dev.FillRectRgb(new GfxRect(x, y1 - scale, x + badgeW, y1 - scale + badgeH), 204, 134, 34, 0.95f);
-        else
-            dev.FillRectRgb(new GfxRect(x, y1 - scale, x + badgeW, y1 - scale + badgeH), 40, 152, 108, 0.95f);
-        DrawText(dev, x + (4 * scale), y1 + scale, state, scale, 10, 14, 16);
-        x += badgeW + (6 * scale);
-
-        // Speed badge.
-        string speedText = demo.Speed.ToString("0.##", CultureInfo.InvariantCulture) + "X";
-        int spdW = Measure(speedText, scale) + (8 * scale);
-        bool nonUnity = Math.Abs(demo.Speed - 1.0) > 0.001;
-        dev.FillRectRgb(new GfxRect(x, y1 - scale, x + spdW, y1 - scale + badgeH),
-            nonUnity ? (byte)190 : (byte)45, nonUnity ? (byte)160 : (byte)70, nonUnity ? (byte)45 : (byte)82, 0.95f);
-        DrawText(dev, x + (4 * scale), y1 + scale, speedText, scale, nonUnity ? (byte)16 : (byte)228, nonUnity ? (byte)16 : (byte)242, nonUnity ? (byte)16 : (byte)238);
-        x += spdW + (8 * scale);
-
-        // Clock: MM:SS.d / MM:SS.d.
-        string clockText = FormatClock(demo.ClockMs) + " / " + FormatClock(demo.DurationMs);
-        DrawText(dev, x, y1 + scale, clockText, scale, 178, 238, 214);
-        x += Measure(clockText, scale) + (10 * scale);
-
-        // Demo name and active event callout.
-        string headerRight = game.ActiveDemoEventText.Length > 0 ? game.ActiveDemoEventText : game.DemoName;
-        int maxHeaderChars = Math.Max(0, (_barX + _barW - pad - x) / (6 * scale));
-        if (maxHeaderChars > 4 && headerRight.Length > 0)
+        string hoveredId = "";
+        foreach (var btn in _buttons)
         {
-            if (headerRight.Length > maxHeaderChars)
-                headerRight = headerRight[..(maxHeaderChars - 2)] + "..";
-            bool hasEvent = game.ActiveDemoEventText.Length > 0;
-            DrawText(dev, x, y1 + scale, headerRight, scale,
-                hasEvent ? (byte)255 : (byte)184, hasEvent ? (byte)222 : (byte)204, hasEvent ? (byte)112 : (byte)198);
-        }
-
-        // Timeline track.
-        dev.FillRectRgb(new GfxRect(_trackX, _trackY, _trackX + _trackW, _trackY + _trackH), 36, 48, 54, 0.95f);
-        double frac = demo.DurationMs > 0 ? Math.Clamp(demo.ClockMs / demo.DurationMs, 0, 1) : 0;
-        int fillW = (int)Math.Round(_trackW * frac);
-        if (fillW > 0)
-            dev.FillRectRgb(new GfxRect(_trackX, _trackY, _trackX + fillW, _trackY + _trackH), 84, 176, 146, 0.92f);
-
-        // Event markers along the timeline track.
-        if (demo.DurationMs > 0)
-        {
-            int tickW = Math.Max(2, scale);
-            foreach (var ev in demo.Events)
+            if (_mouseX >= btn.X && _mouseX <= btn.X + btn.W && _mouseY >= btn.Y && _mouseY <= btn.Y + btn.H)
             {
-                double ef = Math.Clamp(ev.TimeMs / demo.DurationMs, 0, 1);
-                int ex = _trackX + (int)Math.Round((_trackW - tickW) * ef);
-                (byte r, byte g, byte b, int topPad) = ev.Kind switch
-                {
-                    DemoEventKind.Midair => ((byte)255, (byte)208, (byte)64, -2 * scale),
-                    DemoEventKind.Capture => ((byte)72, (byte)224, (byte)240, -1 * scale),
-                    DemoEventKind.Kill => ((byte)96, (byte)224, (byte)132, 0),
-                    _ => ((byte)238, (byte)96, (byte)96, 2 * scale),
-                };
-                dev.FillRectRgb(new GfxRect(ex, _trackY + topPad, ex + tickW, _trackY + _trackH), r, g, b, 0.96f);
+                hoveredId = btn.Id;
+                break;
             }
         }
 
-        // Playhead knob.
-        int knobX = _trackX + fillW;
-        int knobHalf = 2 * scale;
-        dev.FillRectRgb(new GfxRect(knobX - knobHalf, _trackY - (2 * scale), knobX + knobHalf, _trackY + _trackH + (2 * scale)), 244, 250, 248, 1f);
+        double frac = demo.DurationMs > 0 ? Math.Clamp(demo.ClockMs / demo.DurationMs, 0, 1) : 0;
+        int fillW = (int)Math.Round(_trackW * frac);
+        long tenths = (long)Math.Floor(Math.Max(0, demo.ClockMs) / 100.0);
+        string barKey = string.Create(CultureInfo.InvariantCulture,
+            $"{_barW}x{_barH}|{scale}|{tenths}|{fillW}|{(demo.Paused ? 1 : 0)}|{demo.Speed:0.##}|{hoveredId}|{game.ActiveDemoEventText}|{game.DemoName}|{_maCount},{_capCount},{_killCount},{_deathCount}");
 
-        // Hover tooltip above track.
+        if (_barBmp == null || _barBmp.Width != _barW || _barBmp.Height != _barH || _barCacheKey != barKey)
+        {
+            RasterizeBar(dev, game, demo, scale, fillW, hoveredId);
+            _barCacheKey = barKey;
+        }
+        if (_barBmp != null)
+            dev.Blit(_barBmp, _barX, _barY);
+
+        // Hover tooltip above the scrubber track.
         if (_dragging || InsideTrack(_mouseX, _mouseY))
         {
             double hf = _trackW > 0 ? Math.Clamp((_mouseX - _trackX) / (double)_trackW, 0, 1) : 0;
@@ -258,45 +220,247 @@ public sealed class DemoHudOverlay
             int th = (7 * scale) + (6 * scale);
             int tx = Math.Clamp(_mouseX - (tw / 2), _barX, _barX + _barW - tw);
             int ty = _barY - th - (4 * scale);
-            if (ty >= 2)
+            if (ty >= 2 && tw > 0 && th > 0)
             {
-                dev.FillRectRgb(new GfxRect(tx, ty, tx + tw, ty + th), 16, 22, 26, 0.92f);
-                dev.FillRectRgb(new GfxRect(tx, ty + th - 1, tx + tw, ty + th), 96, 176, 148, 0.9f);
-                DrawText(dev, tx + (4 * scale), ty + (3 * scale), tip, scale, 232, 244, 240);
+                _tipX = tx;
+                _tipY = ty;
+                string tipKey = $"{tw}x{th}|{scale}|{tip}";
+                if (_tipBmp == null || _tipBmp.Width != tw || _tipBmp.Height != th || _tipCacheKey != tipKey)
+                {
+                    RasterizeTooltip(dev, tw, th, scale, tip);
+                    _tipCacheKey = tipKey;
+                }
+                if (_tipBmp != null)
+                    dev.Blit(_tipBmp, _tipX, _tipY);
             }
         }
+    }
+
+    private void EnsureTrackBuckets(DemoPlayback demo)
+    {
+        if (ReferenceEquals(_cachedDemo, demo) && _cachedTrackW == _trackW)
+            return;
+        _cachedDemo = demo;
+        _cachedTrackW = _trackW;
+        _trackBuckets = new byte[Math.Max(1, _trackW)];
+        _maCount = _capCount = _killCount = _deathCount = 0;
+
+        foreach (var ev in demo.Events)
+        {
+            byte prio;
+            switch (ev.Kind)
+            {
+                case DemoEventKind.Midair:
+                    ++_maCount;
+                    prio = 4;
+                    break;
+                case DemoEventKind.Capture:
+                    ++_capCount;
+                    prio = 3;
+                    break;
+                case DemoEventKind.Kill:
+                    ++_killCount;
+                    prio = 2;
+                    break;
+                default:
+                    ++_deathCount;
+                    prio = 1;
+                    break;
+            }
+            if (demo.DurationMs > 0 && _trackW > 0)
+            {
+                double ef = Math.Clamp(ev.TimeMs / demo.DurationMs, 0, 1);
+                int col = Math.Clamp((int)Math.Round((_trackW - 1) * ef), 0, _trackW - 1);
+                if (prio > _trackBuckets[col])
+                    _trackBuckets[col] = prio;
+            }
+        }
+    }
+
+    private void RasterizeBar(IGfxDevice dev, LiveGame game, DemoPlayback demo, int scale, int fillW, string hoveredId)
+    {
+        if (_barBmp == null || _barBmp.Width != _barW || _barBmp.Height != _barH)
+        {
+            if (_barBmp != null)
+                dev.FlushTexture(_barBmp);
+            _barBmp = new PbmpBitmap
+            {
+                Width = _barW,
+                Height = _barH,
+                Depth = 32,
+                Attributes = BitmapAttributes.Transparent | BitmapAttributes.OwnsMemory,
+                Pixels = new byte[_barW * _barH * 4],
+            };
+        }
+        var px = _barBmp.Pixels;
+        int w = _barW, h = _barH;
+
+        // Panel background and top accent line.
+        FillBox(px, w, h, 0, 0, w, h, 14, 19, 22, 224);
+        FillBox(px, w, h, 0, 0, w, 2, 76, 128, 114, 232);
+
+        int pad = 8 * scale;
+        int y1 = 5 * scale;
+        int x = pad;
+
+        // Status badge (PLAY / PAUSED).
+        string state = demo.Paused ? "PAUSED" : "PLAY";
+        int badgeW = Measure(state, scale) + (8 * scale);
+        int badgeH = (7 * scale) + (4 * scale);
+        if (demo.Paused)
+            FillBox(px, w, h, x, y1 - scale, badgeW, badgeH, 204, 134, 34, 244);
+        else
+            FillBox(px, w, h, x, y1 - scale, badgeW, badgeH, 40, 152, 108, 244);
+        DrawTextBuf(px, w, h, x + (4 * scale), y1 + scale, state, scale, 10, 14, 16);
+        x += badgeW + (6 * scale);
+
+        // Speed badge.
+        string speedText = demo.Speed.ToString("0.##", CultureInfo.InvariantCulture) + "X";
+        int spdW = Measure(speedText, scale) + (8 * scale);
+        bool nonUnity = Math.Abs(demo.Speed - 1.0) > 0.001;
+        FillBox(px, w, h, x, y1 - scale, spdW, badgeH,
+            nonUnity ? (byte)190 : (byte)45, nonUnity ? (byte)160 : (byte)70, nonUnity ? (byte)45 : (byte)82, 244);
+        DrawTextBuf(px, w, h, x + (4 * scale), y1 + scale, speedText, scale,
+            nonUnity ? (byte)16 : (byte)228, nonUnity ? (byte)16 : (byte)242, nonUnity ? (byte)16 : (byte)238);
+        x += spdW + (8 * scale);
+
+        // Clock: MM:SS.d / MM:SS.d.
+        string clockText = FormatClock(demo.ClockMs) + " / " + FormatClock(demo.DurationMs);
+        DrawTextBuf(px, w, h, x, y1 + scale, clockText, scale, 178, 238, 214);
+        x += Measure(clockText, scale) + (10 * scale);
+
+        // Demo name or active event callout.
+        string headerRight = game.ActiveDemoEventText.Length > 0 ? game.ActiveDemoEventText : game.DemoName;
+        int maxHeaderChars = Math.Max(0, (w - pad - x) / (6 * scale));
+        if (maxHeaderChars > 4 && headerRight.Length > 0)
+        {
+            if (headerRight.Length > maxHeaderChars)
+                headerRight = headerRight[..(maxHeaderChars - 2)] + "..";
+            bool hasEvent = game.ActiveDemoEventText.Length > 0;
+            DrawTextBuf(px, w, h, x, y1 + scale, headerRight, scale,
+                hasEvent ? (byte)255 : (byte)184, hasEvent ? (byte)222 : (byte)204, hasEvent ? (byte)112 : (byte)198);
+        }
+
+        // Timeline track.
+        int tx = _trackX - _barX;
+        int ty = _trackY - _barY;
+        FillBox(px, w, h, tx, ty, _trackW, _trackH, 36, 48, 54, 244);
+        if (fillW > 0)
+            FillBox(px, w, h, tx, ty, fillW, _trackH, 84, 176, 146, 236);
+
+        // Deduplicated event ticks along the timeline track.
+        int tickW = Math.Max(2, scale);
+        for (int col = 0; col < _trackBuckets.Length; ++col)
+        {
+            byte prio = _trackBuckets[col];
+            if (prio == 0)
+                continue;
+            (byte r, byte g, byte b, int topPad) = prio switch
+            {
+                4 => ((byte)255, (byte)208, (byte)64, -2 * scale),
+                3 => ((byte)72, (byte)224, (byte)240, -1 * scale),
+                2 => ((byte)96, (byte)224, (byte)132, 0),
+                _ => ((byte)238, (byte)96, (byte)96, 2 * scale),
+            };
+            FillBox(px, w, h, tx + col, ty + topPad, tickW, _trackH - topPad, r, g, b, 246);
+        }
+
+        // Playhead knob.
+        int knobX = tx + fillW;
+        int knobHalf = 2 * scale;
+        FillBox(px, w, h, knobX - knobHalf, ty - (2 * scale), (knobHalf * 2) + 1, _trackH + (4 * scale), 244, 250, 248, 255);
 
         // Transport buttons.
         foreach (var btn in _buttons)
         {
-            bool hover = _mouseX >= btn.X && _mouseX <= btn.X + btn.W && _mouseY >= btn.Y && _mouseY <= btn.Y + btn.H;
-            dev.FillRectRgb(new GfxRect(btn.X, btn.Y, btn.X + btn.W, btn.Y + btn.H),
-                hover ? (byte)58 : (byte)34, hover ? (byte)86 : (byte)46, hover ? (byte)78 : (byte)52, 0.95f);
-            int tx = btn.X + ((btn.W - Measure(btn.Label, scale)) / 2);
-            int ty = btn.Y + ((btn.H - (7 * scale)) / 2);
-            DrawText(dev, tx, ty, btn.Label, scale, hover ? (byte)255 : (byte)216, hover ? (byte)255 : (byte)230, hover ? (byte)255 : (byte)226);
+            bool hover = btn.Id == hoveredId;
+            int bx = btn.X - _barX;
+            int by = btn.Y - _barY;
+            FillBox(px, w, h, bx, by, btn.W, btn.H,
+                hover ? (byte)58 : (byte)34, hover ? (byte)86 : (byte)46, hover ? (byte)78 : (byte)52, 244);
+            int ltx = bx + ((btn.W - Measure(btn.Label, scale)) / 2);
+            int lty = by + ((btn.H - (7 * scale)) / 2);
+            DrawTextBuf(px, w, h, ltx, lty, btn.Label, scale,
+                hover ? (byte)255 : (byte)216, hover ? (byte)255 : (byte)230, hover ? (byte)255 : (byte)226);
         }
 
         // Event count summary on the right of the button row when space permits.
         if (_buttons.Count > 0)
         {
-            int rightStart = _buttons[^1].X + _buttons[^1].W + (8 * scale);
-            int ma = 0, cap = 0, kill = 0, death = 0;
-            foreach (var ev in demo.Events)
+            int rightStart = (_buttons[^1].X - _barX) + _buttons[^1].W + (8 * scale);
+            string summary = $"MA:{_maCount} CAP:{_capCount} K:{_killCount} D:{_deathCount}  [H:HIDE]";
+            int sw = Measure(summary, scale);
+            int sx = w - pad - sw;
+            if (sx > rightStart)
+                DrawTextBuf(px, w, h, sx, (_buttons[0].Y - _barY) + ((_buttons[0].H - (7 * scale)) / 2), summary, scale, 166, 192, 186);
+        }
+
+        dev.FlushTexture(_barBmp);
+    }
+
+    private void RasterizeTooltip(IGfxDevice dev, int tw, int th, int scale, string tip)
+    {
+        if (_tipBmp == null || _tipBmp.Width != tw || _tipBmp.Height != th)
+        {
+            if (_tipBmp != null)
+                dev.FlushTexture(_tipBmp);
+            _tipBmp = new PbmpBitmap
             {
-                switch (ev.Kind)
+                Width = tw,
+                Height = th,
+                Depth = 32,
+                Attributes = BitmapAttributes.Transparent | BitmapAttributes.OwnsMemory,
+                Pixels = new byte[tw * th * 4],
+            };
+        }
+        var px = _tipBmp.Pixels;
+        FillBox(px, tw, th, 0, 0, tw, th, 16, 22, 26, 236);
+        FillBox(px, tw, th, 0, th - 2, tw, 2, 96, 176, 148, 232);
+        DrawTextBuf(px, tw, th, 4 * scale, 3 * scale, tip, scale, 232, 244, 240);
+        dev.FlushTexture(_tipBmp);
+    }
+
+    private static void FillBox(byte[] px, int w, int h, int x, int y, int bw, int bh, byte r, byte g, byte b, byte a)
+    {
+        int x0 = Math.Max(0, x);
+        int y0 = Math.Max(0, y);
+        int x1 = Math.Min(w, x + bw);
+        int y1 = Math.Min(h, y + bh);
+        if (x0 >= x1 || y0 >= y1)
+            return;
+        for (int row = y0; row < y1; ++row)
+        {
+            int off = ((row * w) + x0) * 4;
+            for (int col = x0; col < x1; ++col)
+            {
+                px[off] = r;
+                px[off + 1] = g;
+                px[off + 2] = b;
+                px[off + 3] = a;
+                off += 4;
+            }
+        }
+    }
+
+    private static void DrawTextBuf(byte[] px, int w, int h, int x, int y, string text, int scale, byte r, byte g, byte b)
+    {
+        int cx = x;
+        foreach (char raw in text)
+        {
+            char c = char.ToUpperInvariant(raw);
+            if (Glyphs.TryGetValue(c, out var rows))
+            {
+                for (int row = 0; row < 7; ++row)
                 {
-                    case DemoEventKind.Midair: ++ma; break;
-                    case DemoEventKind.Capture: ++cap; break;
-                    case DemoEventKind.Kill: ++kill; break;
-                    default: ++death; break;
+                    byte bits = rows[row];
+                    for (int col = 0; col < 5; ++col)
+                    {
+                        if ((bits & (1 << (4 - col))) != 0)
+                            FillBox(px, w, h, cx + (col * scale), y + (row * scale), scale, scale, r, g, b, 255);
+                    }
                 }
             }
-            string summary = $"MA:{ma} CAP:{cap} K:{kill} D:{death}  [H:HIDE]";
-            int sw = Measure(summary, scale);
-            int sx = _barX + _barW - pad - sw;
-            if (sx > rightStart)
-                DrawText(dev, sx, _buttons[0].Y + ((_buttons[0].H - (7 * scale)) / 2), summary, scale, 166, 192, 186);
+            cx += 6 * scale;
         }
     }
 
@@ -399,32 +563,6 @@ public sealed class DemoHudOverlay
     }
 
     private static int Measure(string text, int scale) => text.Length * 6 * scale;
-
-    private static void DrawText(IGfxDevice dev, int x, int y, string text, int scale, byte r, byte g, byte b)
-    {
-        int cx = x;
-        foreach (char raw in text)
-        {
-            char c = char.ToUpperInvariant(raw);
-            if (Glyphs.TryGetValue(c, out var rows))
-            {
-                for (int row = 0; row < 7; ++row)
-                {
-                    byte bits = rows[row];
-                    for (int col = 0; col < 5; ++col)
-                    {
-                        if ((bits & (1 << (4 - col))) != 0)
-                        {
-                            int px = cx + (col * scale);
-                            int py = y + (row * scale);
-                            dev.FillRectRgb(new GfxRect(px, py, px + scale - 1, py + scale - 1), r, g, b, 1f);
-                        }
-                    }
-                }
-            }
-            cx += 6 * scale;
-        }
-    }
 
     // Compact 5x7 uppercase ASCII font for palette-independent HUD rendering.
     private static readonly Dictionary<char, byte[]> Glyphs = new()

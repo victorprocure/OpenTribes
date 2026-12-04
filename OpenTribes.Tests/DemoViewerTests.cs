@@ -257,4 +257,24 @@ public sealed class DemoViewerTests
                 Directory.Delete(tmp, true);
         }
     }
+
+    [Fact]
+    public void PauseToggleAndEventDeduplicationWorkCleanly()
+    {
+        var data = BuildSyntheticDemo(0);
+        var pb = new DemoPlayback(data);
+        pb.BuildIndex();
+        Assert.Equal(1, pb.Events.Count(e => e.Kind == DemoEventKind.Capture));
+
+        // Verify pause toggle and frame stepping do not throw and keep state consistent.
+        Assert.False(pb.Paused);
+        pb.Paused = true;
+        pb.Advance(500);
+        double pausedClock = pb.ClockMs;
+        pb.Advance(500);
+        Assert.Equal(pausedClock, pb.ClockMs);
+        pb.StepFrame(1);
+        Assert.True(pb.Paused);
+        Assert.True(pb.ClockMs > pausedClock);
+    }
 }

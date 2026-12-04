@@ -1,5 +1,6 @@
 namespace OpenTribes.Client.Scene;
 
+using System.Globalization;
 using OpenTribes.Game;
 
 /// <summary>The category of a highlighted demo timeline event.</summary>
@@ -19,7 +20,8 @@ public enum DemoEventKind
 /// <param name="TimeMs">The event time in milliseconds.</param>
 /// <param name="Kind">The event category.</param>
 /// <param name="Text">The event description.</param>
-public sealed record DemoEventMark(double TimeMs, DemoEventKind Kind, string Text);
+/// <param name="IsPov">True when the recorded POV player is directly involved.</param>
+public sealed record DemoEventMark(double TimeMs, DemoEventKind Kind, string Text, bool IsPov = false);
 
 /// <summary>Plays a <c>.rec</c> demo with periodic in-memory checkpoints for fast seeking, rewind, pause, and speed control.</summary>
 public sealed class DemoPlayback
@@ -95,8 +97,46 @@ public sealed class DemoPlayback
 
         double currentMs = 0;
         double lastRemoteKillMs = -1000;
+        bool sawStructuredKills = false;
+        string clientIdStr = Demo.ClientId.ToString(CultureInfo.InvariantCulture);
+        var rawEvents = new List<DemoEventMark>();
+
         string PlayerName(string id) =>
             int.TryParse(id, out var slot) && w.Players.Get(slot) is { Name.Length: > 0 } p ? p.Name : id;
+
+        bool IsPovClient(string id) => id == clientIdStr;
+
+        bool MentionsPov(string text)
+        {
+            var me = w.Players.Get((int)Demo.ClientId);
+            return me is { Name.Length: > 0 } && text.Contains(me.Name, StringComparison.OrdinalIgnoreCase);
+        }
+
+        static string CleanWeapon(string weapon)
+        {
+            int slash = weapon.IndexOf('/');
+            return slash > 0 ? weapon[..slash] : weapon;
+        }
+
+        void AddUnique(double timeMs, DemoEventKind kind, string text, bool isPov, double dedupeMs = 500)
+        {
+            for (int k = rawEvents.Count - 1; k >= 0; --k)
+            {
+                var prev = rawEvents[k];
+                if (timeMs - prev.TimeMs > dedupeMs)
+                    break;
+                if (prev.Kind != kind)
+                    continue;
+                if (kind is DemoEventKind.Capture or DemoEventKind.Midair || prev.IsPov == isPov)
+                {
+                    // Merge duplicate reports (for example remoteFlagCaptured plus the chat capture message).
+                    string bestText = text.Length > prev.Text.Length ? text : prev.Text;
+                    rawEvents[k] = prev with { Text = bestText, IsPov = prev.IsPov || isPov };
+                    return;
+                }
+            }
+            rawEvents.Add(new(timeMs, kind, text, isPov));
+        }
 
         w.OnRemoteCall = (name, args) =>
         {
@@ -104,13 +144,15 @@ public sealed class DemoPlayback
             switch (lower)
             {
                 case "midairdisc" when args.Length >= 2:
-                    _events.Add(new(currentMs, DemoEventKind.Midair, $"Disc MA: {PlayerName(args[0])} -> {PlayerName(args[1])}"));
+                    AddUnique(currentMs, DemoEventKind.Midair, $"Disc MA: {PlayerName(args[0])} -> {PlayerName(args[1])}",
+                        IsPovClient(args[0]) || IsPovClient(args[1]));
                     break;
                 case "midairnade" when args.Length >= 2:
-                    _events.Add(new(currentMs, DemoEventKind.Midair, $"Nade MA: {PlayerName(args[0])} -> {PlayerName(args[1])}"));
+                    AddUnique(currentMs, DemoEventKind.Midair, $"Nade MA: {PlayerName(args[0])} -> {PlayerName(args[1])}",
+                        IsPovClient(args[0]) || IsPovClient(args[1]));
                     break;
                 case "flagcaptured" when args.Length >= 2:
-                    _events.Add(new(currentMs, DemoEventKind.Capture, $"{PlayerName(args[1])} captured a flag"));
+                    AddUnique(currentMs, DemoEventKind.Capture, $"{PlayerName(args[1])} captured a flag", IsPovClient(args[1]));
                     break;
                 case "killtrak" when args.Length >= 3:
                     AddKillMark(args[0], args[1], args[2]);
@@ -124,14 +166,27 @@ public sealed class DemoPlayback
             }
         };
 
-        void AddKillMark(string killer, string victim, string weapon)
+        void AddKillMark(string killer, string victim, string rawWeapon)
         {
+            sawStructuredKills = true;
             lastRemoteKillMs = currentMs;
+            if (victim is "0" or "-1" or "")
+                return;
+            string weapon = CleanWeapon(rawWeapon);
             string vName = PlayerName(victim);
-            if (killer == "0" || killer == victim)
-                _events.Add(new(currentMs, DemoEventKind.Death, $"{vName} died ({weapon})"));
+            bool povKiller = IsPovClient(killer);
+            bool povVictim = IsPovClient(victim);
+            if (killer is "0" or "-1" or "" || killer == victim)
+            {
+                AddUnique(currentMs, DemoEventKind.Death, $"{vName} died ({weapon})", povVictim, dedupeMs: 150);
+            }
             else
-                _events.Add(new(currentMs, DemoEventKind.Kill, $"{PlayerName(killer)} -> {vName} ({weapon})"));
+            {
+                string kName = PlayerName(killer);
+                AddUnique(currentMs, DemoEventKind.Kill, $"{kName} -> {vName} ({weapon})", povKiller, dedupeMs: 150);
+                if (povVictim && !povKiller)
+                    AddUnique(currentMs, DemoEventKind.Death, $"{vName} killed by {kName} ({weapon})", true, dedupeMs: 150);
+            }
         }
 
         _checkpoints.Add(new(0, 0, ClientSnapshot.Capture(conn)));
@@ -139,7 +194,8 @@ public sealed class DemoPlayback
         bool sawAlways = false;
         bool sawCamera = false;
         int chatSeen = 0;
-        var deadGhosts = new Dictionary<int, (ClientGhost Ghost, bool Dead)>();
+        ClientGhost? lastPovGhost = null;
+        bool lastPovDead = false;
 
         for (var i = 0; i < Demo.Records.Count; ++i)
         {
@@ -150,46 +206,42 @@ public sealed class DemoPlayback
                 w.NetTimeMs = rec.Time;
                 conn.Receive(rec.Packet);
 
-                // Extract stock server system messages (type 0) when a mod does not send remote kill/cap calls.
+                // Extract stock server system messages (type 0/1), merging duplicates with remote calls.
                 for (; chatSeen < w.Players.Chat.Count; ++chatSeen)
                 {
                     int type = chatSeen < w.Players.ChatTypes.Count ? w.Players.ChatTypes[chatSeen] : 0;
-                    if (type != 0)
+                    if (type is not (0 or 1))
                         continue;
                     string text = w.Players.StripVoice(w.Players.Chat[chatSeen]).Trim();
                     if (text.Length == 0)
                         continue;
-                    if (text.Contains("captured the ", StringComparison.OrdinalIgnoreCase) && text.Contains("flag", StringComparison.OrdinalIgnoreCase))
-                        _events.Add(new(currentMs, DemoEventKind.Capture, text));
+                    if (type == 0 && text.Contains("captured the ", StringComparison.OrdinalIgnoreCase) && text.Contains("flag", StringComparison.OrdinalIgnoreCase))
+                        AddUnique(currentMs, DemoEventKind.Capture, text, MentionsPov(text));
                     else if (text.Contains("midair", StringComparison.OrdinalIgnoreCase) || text.Contains("mid-air", StringComparison.OrdinalIgnoreCase))
-                        _events.Add(new(currentMs, DemoEventKind.Midair, text));
-                    else if (currentMs - lastRemoteKillMs > 150 &&
+                        AddUnique(currentMs, DemoEventKind.Midair, text, MentionsPov(text));
+                    else if (!sawStructuredKills && currentMs - lastRemoteKillMs > 250 &&
                              (text.Contains("falls victim to", StringComparison.OrdinalIgnoreCase) ||
                               text.Contains("mowed down", StringComparison.OrdinalIgnoreCase) ||
                               text.Contains("eliminated", StringComparison.OrdinalIgnoreCase) ||
+                              text.Contains("has triumphed over", StringComparison.OrdinalIgnoreCase) ||
                               text.Contains("caught ", StringComparison.OrdinalIgnoreCase)))
                     {
                         lastRemoteKillMs = currentMs;
-                        _events.Add(new(currentMs, DemoEventKind.Kill, text));
+                        AddUnique(currentMs, DemoEventKind.Kill, text, MentionsPov(text), dedupeMs: 250);
                     }
                 }
 
-                // Track player death transitions as a fallback death marker.
-                foreach (var g in w.Ghosts.All())
+                // Fallback POV death tracking only when no structured kill/death stream exists.
+                if (!sawStructuredKills && w.Psc.ControlClass == "Player" && w.Ghosts.Get(w.Psc.ControlGhost) is { } povGhost)
                 {
-                    if (g.Class != "Player")
-                        continue;
-                    bool dead = g.State.TryGetValue("dead", out var dv) && Db.ToDouble(dv) != 0;
-                    if (deadGhosts.TryGetValue(g.Index, out var prev) && ReferenceEquals(prev.Ghost, g) && !prev.Dead && dead)
+                    bool dead = povGhost.State.TryGetValue("dead", out var dv) && Db.ToDouble(dv) != 0;
+                    if (ReferenceEquals(lastPovGhost, povGhost) && !lastPovDead && dead)
                     {
-                        if (currentMs - lastRemoteKillMs > 250)
-                        {
-                            string who = g.State.TryGetValue("controlClient", out var cc) && w.Players.Get((int)Db.ToDouble(cc)) is { Name.Length: > 0 } p
-                                ? p.Name : $"Player {g.Index}";
-                            _events.Add(new(currentMs, DemoEventKind.Death, $"{who} died"));
-                        }
+                        string who = w.Players.Get((int)Demo.ClientId) is { Name.Length: > 0 } p ? p.Name : "Player";
+                        AddUnique(currentMs, DemoEventKind.Death, $"{who} died", true, dedupeMs: 400);
                     }
-                    deadGhosts[g.Index] = (g, dead);
+                    lastPovGhost = povGhost;
+                    lastPovDead = dead;
                 }
 
                 if (!sawAlways && w.AlwaysDone)
@@ -218,6 +270,28 @@ public sealed class DemoPlayback
             }
         }
         DurationMs = Math.Max(DurationMs, currentMs);
+
+        // Keep all deduplicated midairs and captures; keep POV combat markers on player demos (3+ POV combat events)
+        // and fall back to match kills on observer recordings.
+        int povCombat = 0;
+        foreach (var ev in rawEvents)
+            if (ev.IsPov && ev.Kind is DemoEventKind.Kill or DemoEventKind.Death)
+                ++povCombat;
+        bool hasPovCombat = povCombat >= 3;
+        foreach (var ev in rawEvents)
+        {
+            if (ev.Kind is DemoEventKind.Midair or DemoEventKind.Capture)
+                _events.Add(ev);
+            else if (hasPovCombat)
+            {
+                if (ev.IsPov)
+                    _events.Add(ev);
+            }
+            else if (ev.Kind == DemoEventKind.Kill)
+            {
+                _events.Add(ev);
+            }
+        }
         _events.Sort((a, b) => a.TimeMs.CompareTo(b.TimeMs));
     }
 
