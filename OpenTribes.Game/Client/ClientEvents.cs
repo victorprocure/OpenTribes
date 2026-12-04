@@ -48,6 +48,29 @@ public sealed class ClientEvents
         Dispatched.Clear();
     }
 
+    /// <summary>Gets or sets the next ordered event sequence number.</summary>
+    public int ExpectedSeq
+    {
+        get => _expectedSeq;
+        set => _expectedSeq = value;
+    }
+
+    /// <summary>Copies the pending ordered events to a new list.</summary>
+    /// <returns>The pending sequence numbers and events.</returns>
+    public List<(int Seq, DecodedEvent Event)> SnapshotPending() => [.. _pending.Select(kv => (kv.Key, kv.Value))];
+
+    /// <summary>Restores the ordered sequence state from a checkpoint.</summary>
+    /// <param name="expectedSeq">The next expected sequence number.</param>
+    /// <param name="pending">The pending events.</param>
+    public void RestoreState(int expectedSeq, IReadOnlyList<(int Seq, DecodedEvent Event)> pending)
+    {
+        _expectedSeq = expectedSeq;
+        _pending.Clear();
+        Dispatched.Clear();
+        foreach (var (seq, ev) in pending)
+            _pending[seq] = ev;
+    }
+
     /// <summary>Formats a string as an escaped one line text.</summary>
     /// <param name="s">The string.</param>
     /// <returns>The text.</returns>

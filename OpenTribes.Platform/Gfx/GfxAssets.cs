@@ -44,13 +44,24 @@ public static class GfxAssets
         return e != null && res.Read(e, out data);
     }
 
-    /// <summary>Loads a bitmap.</summary>
+    /// <summary>Loads a bitmap, falling back from <c>.bmp</c>/<c>.pbm</c> to <c>.png</c> for Tribes 1.40+ assets.</summary>
     /// <param name="res">The resource manager.</param>
     /// <param name="name">The resource name.</param>
     /// <param name="includePalette">Whether to keep the palette.</param>
     /// <returns>The bitmap, or null.</returns>
-    public static PbmpBitmap? LoadBitmap(ResourceManager res, string name, bool includePalette = false) =>
-        Read(res, name, out var data) && PbmpBitmap.TryParse(data, includePalette, out var b, out _) ? b : null;
+    public static PbmpBitmap? LoadBitmap(ResourceManager res, string name, bool includePalette = false)
+    {
+        if (Read(res, name, out var data) && PbmpBitmap.TryParse(data, includePalette, out var b, out _))
+            return b;
+        string? pngName = null;
+        if (name.EndsWith(".bmp", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".pbm", StringComparison.OrdinalIgnoreCase))
+            pngName = name[..^4] + ".png";
+        else if (!name.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+            pngName = name + ".png";
+        if (pngName != null && Read(res, pngName, out var pngData) && PbmpBitmap.TryParse(pngData, includePalette, out var pb, out _))
+            return pb;
+        return null;
+    }
 
     /// <summary>Loads a bitmap array.</summary>
     /// <param name="res">The resource manager.</param>

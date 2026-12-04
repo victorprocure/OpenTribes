@@ -89,6 +89,8 @@ public static partial class PlayerGhost
                 }
             r.Add("images", imgs);
         }
+        if (r.World.DemoVersionMinor >= 2)
+            r.AddInt("v12PlayerTail", 3);
     }
 }
 
@@ -98,22 +100,24 @@ public static partial class ProjectileGhost
 {
     internal static void RegisterClient()
     {
-        ClientGhostManager.RegisterClass(0x258, "Bullet", (r, g, n) => Frame(r, g, 14, InitialBullet, ExplodeBullet, null));
-        ClientGhostManager.RegisterClass(0x259, "Grenade", (r, g, n) => Frame(r, g, 15, InitialPosVel, null, UpdateGrenade));
-        ClientGhostManager.RegisterClass(0x25a, "RocketDumb", (r, g, n) => Frame(r, g, 16, InitialPosVel, ExplodeRocket, UpdateRocket));
-        ClientGhostManager.RegisterClass(0x25b, "LaserProjectile", (r, g, n) => Frame(r, g, 17, InitialLaser, null, null));
-        ClientGhostManager.RegisterClass(0x25c, "TargetLaser", (r, g, n) => Frame(r, g, 24, InitialTargetLaser, null, UpdateTargetLaser));
-        ClientGhostManager.RegisterClass(0x25d, "SeekingMissile", (r, g, n) => Frame(r, g, 25, InitialPosVel, ExplodeRocket, UpdateSeeker));
-        ClientGhostManager.RegisterClass(0x25e, "Lightning", (r, g, n) => Frame(r, g, 28, TargetBlock, null, UpdateLightning));
-        ClientGhostManager.RegisterClass(0x25f, "RepairEffect", (r, g, n) => Frame(r, g, 29, TargetBlock, null, UpdateLightning));
+        ClientGhostManager.RegisterClass(0x258, "Bullet", (r, g, n) => Frame(r, g, n, 14, InitialBullet, ExplodeBullet, null));
+        ClientGhostManager.RegisterClass(0x259, "Grenade", (r, g, n) => Frame(r, g, n, 15, InitialPosVel, null, UpdateGrenade));
+        ClientGhostManager.RegisterClass(0x25a, "RocketDumb", (r, g, n) => Frame(r, g, n, 16, InitialPosVel, ExplodeRocket, UpdateRocket));
+        ClientGhostManager.RegisterClass(0x25b, "LaserProjectile", (r, g, n) => Frame(r, g, n, 17, InitialLaser, null, null));
+        ClientGhostManager.RegisterClass(0x25c, "TargetLaser", (r, g, n) => Frame(r, g, n, 24, InitialTargetLaser, null, UpdateTargetLaser));
+        ClientGhostManager.RegisterClass(0x25d, "SeekingMissile", (r, g, n) => Frame(r, g, n, 25, InitialPosVel, ExplodeRocket, UpdateSeeker));
+        ClientGhostManager.RegisterClass(0x25e, "Lightning", (r, g, n) => Frame(r, g, n, 28, TargetBlock, null, UpdateLightning));
+        ClientGhostManager.RegisterClass(0x25f, "RepairEffect", (r, g, n) => Frame(r, g, n, 29, TargetBlock, null, UpdateLightning));
     }
 
     private delegate void Part(ClientReader r, ClientGhost g);
 
     // Projectile_unpackUpdateBase 0045ad90 (projectile-sim.md 5.1): GameBase part, initial flag; not initial: exploded
     // flag and the class explode data; initial again: datablock, shooter ghost, class initial data; else the update data.
-    private static void Frame(ClientReader r, ClientGhost g, int group, Part initial, Part? explode, Part? update)
+    private static void Frame(ClientReader r, ClientGhost g, bool isNew, int group, Part initial, Part? explode, Part? update)
     {
+        if (isNew && r.World.DemoVersionMinor >= 2 && r.Flag())
+            r.AddInt("v12LagMs", 5);
         GhostClasses.UnGameBase(r, g);
         if (!r.Flag())
         {
@@ -168,6 +172,12 @@ public static partial class ProjectileGhost
         r.AddInt("elapsedMs", 15);
         r.Add("dir", r.Normal(20));
         r.AddInt("speed16", 14);
+        if (r.World.DemoVersionMinor >= 2)
+        {
+            var speed = r.Bits(17) / 512.0;
+            var n = r.Normal(10);
+            r.Add("v12BulletVel", new[] { n[0] * speed, n[1] * speed, n[2] * speed });
+        }
     }
 
     private static void ExplodeBullet(ClientReader r, ClientGhost g)

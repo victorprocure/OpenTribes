@@ -43,6 +43,10 @@ public sealed class DemoFile
     public uint ClientId { get; set; }
     /// <summary>The server id of the header.</summary>
     public uint ServerId { get; set; }
+    /// <summary>The recording format major version.</summary>
+    public byte VersionMajor { get; set; } = 1;
+    /// <summary>The recording format minor version.</summary>
+    public byte VersionMinor { get; set; }
     /// <summary>The records in file order.</summary>
     public List<DemoRecord> Records { get; } = [];
     /// <summary>True when the file ended with the 0xffffffff end record.</summary>
@@ -69,6 +73,14 @@ public sealed class DemoFile
             throw new InvalidDataException("demo shorter than its header");
         d.ClientId = U32();
         d.ServerId = U32();
+        if ((d.ServerId & 0x80000000u) != 0)
+        {
+            if (data.Length - p < 2)
+                throw new InvalidDataException("demo shorter than its version header");
+            d.VersionMajor = data[p++];
+            d.VersionMinor = data[p++];
+            d.ServerId &= 0x7fffffffu;
+        }
         while (p + 4 <= data.Length)
         {
             var time = U32();
@@ -151,6 +163,8 @@ public sealed class DemoFile
         var w = conn.World;
         w.PlayerId = (int)ClientId;
         w.ServerId = (int)ServerId;
+        w.DemoVersionMinor = VersionMinor;
+        w.DataBlocks.WideHeader = VersionMinor > 0;
         foreach (var rec in Records)
         {
             DecodedPacket? pkt = null;

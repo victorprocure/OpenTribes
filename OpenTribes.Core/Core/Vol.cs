@@ -1,5 +1,7 @@
 namespace OpenTribes.Core;
 
+using System.IO.Compression;
+
 /// <summary>The compression type stored in a volume directory record.</summary>
 public enum VolCompression : byte
 {
@@ -31,6 +33,7 @@ public sealed class VolEntry
 public sealed class VolArchive : IDisposable
 {
     private const uint TagPVOL = 0x4c4f5650; // "PVOL"
+    private const uint TagZip = 0x04034b50;  // "PK\x03\x04"
     private const uint TagVols = 0x736c6f76; // "vols" string table
     private const uint TagVoli = 0x696c6f76; // "voli" directory
     private const uint TagVBLK = 0x4b4c4256; // "VBLK" entry payload
@@ -39,6 +42,8 @@ public sealed class VolArchive : IDisposable
     private const uint Align4Flag = 0x80000000;
 
     private FileStream? _file;
+    private ZipArchive? _zip;
+    private readonly List<ZipArchiveEntry> _zipEntries = [];
     private readonly List<VolEntry> _entries = [];
     private readonly List<int> _nameIndex = []; // indices into mEntries, sorted by name
     private string _error = "";
@@ -88,6 +93,9 @@ public sealed class VolArchive : IDisposable
     /// <summary>Closes the file and drops the directory.</summary>
     public void Close()
     {
+        _zip?.Dispose();
+        _zip = null;
+        _zipEntries.Clear();
         _file?.Dispose();
         _file = null;
         _entries.Clear();
@@ -137,7 +145,12 @@ public sealed class VolArchive : IDisposable
 
         Span<byte> header = stackalloc byte[8];
         _file.Position = 0;
-        if (ReadFull(_file, header) != 8 || ReadU32(header) != TagPVOL)
+        if (ReadFull(_file, header) != 8)
+            return Fail("short header");
+        uint magic = ReadU32(header);
+        if (magic == TagZip)
+            return OpenZip();
+        if (magic != TagPVOL)
             return Fail("missing PVOL header");
 
         // The directory (vols + voli blocks) runs from the header's offset to EOF.
@@ -256,6 +269,39 @@ public sealed class VolArchive : IDisposable
         return true;
     }
 
+    private bool OpenZip()
+    {
+        try
+        {
+            _file!.Position = 0;
+            _zip = new ZipArchive(_file, ZipArchiveMode.Read, leaveOpen: true);
+            foreach (var ze in _zip.Entries)
+            {
+                if (ze.FullName.EndsWith('/'))
+                    continue;
+                int idx = _zipEntries.Count;
+                _zipEntries.Add(ze);
+                string name = ze.FullName.Replace('/', '\\').TrimStart('\\');
+                _entries.Add(new VolEntry
+                {
+                    Name = name,
+                    BlockOffset = (uint)idx,
+                    Size = (uint)Math.Min(ze.Length, uint.MaxValue),
+                    Compression = (byte)VolCompression.None,
+                });
+            }
+            for (var i = 0; i < _entries.Count; ++i)
+                _nameIndex.Add(i);
+            _nameIndex.Sort((a, b) => VolNameCompare(_entries[a].Name, _entries[b].Name));
+            _error = "";
+            return true;
+        }
+        catch (Exception e)
+        {
+            return Fail("invalid zip archive: " + e.Message);
+        }
+    }
+
     /// <summary>Reads and decompresses an entry's payload.</summary>
     /// <param name="entry">The entry to read.</param>
     /// <param name="output">Receives the uncompressed bytes. The VBLK size is the uncompressed length.</param>
@@ -268,6 +314,28 @@ public sealed class VolArchive : IDisposable
         {
             _error = "archive not open";
             return false;
+        }
+        if (_zip != null)
+        {
+            int idx = (int)entry.BlockOffset;
+            if (idx < 0 || idx >= _zipEntries.Count)
+            {
+                _error = "bad zip entry index for " + entry.Name;
+                return false;
+            }
+            try
+            {
+                using var s = _zipEntries[idx].Open();
+                using var ms = new MemoryStream((int)entry.Size);
+                s.CopyTo(ms);
+                output = ms.ToArray();
+                return true;
+            }
+            catch (Exception e)
+            {
+                _error = "zip read failed for " + entry.Name + ": " + e.Message;
+                return false;
+            }
         }
         var compression = (VolCompression)entry.Compression;
         if (compression is not VolCompression.None and not VolCompression.Lzh and

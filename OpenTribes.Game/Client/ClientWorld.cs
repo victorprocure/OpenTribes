@@ -191,6 +191,8 @@ public sealed class ClientWorld
     public bool AlwaysDone { get; set; }
     /// <summary>The net time in ms (0063efb0).</summary>
     public uint NetTimeMs { get; set; }
+    /// <summary>The recording format minor version (0 for stock 1.11, 1 or 2 for 1.40/1.41 extensions).</summary>
+    public byte DemoVersionMinor { get; set; }
 
     /// <summary>The <c>remote&lt;Name&gt;(2048, args...)</c> calls the server sent (docs/client-net.md 2.5), with the name without the "remote" prefix.</summary>
     public List<(string Name, string[] Args)> RemoteCalls { get; } = [];

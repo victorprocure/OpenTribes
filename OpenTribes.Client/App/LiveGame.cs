@@ -184,6 +184,7 @@ public sealed class LiveGame : IDisposable
         try
         {
             playback = new DemoPlayback(data);
+            playback.BuildIndex();
         }
         catch (InvalidDataException e)
         {
@@ -199,8 +200,149 @@ public sealed class LiveGame : IDisposable
         Joined = true;
         _app.InitSecondaryHooks(this);
         interp.CallFunction("onConnection", ["Accepted"]);
-        // The record reader runs from the first frame; the environment appears when the always phase ends.
+        // Advance through initial loading packets so the scene builds without waiting at the loading screen.
+        if (playback.StartMs > 0)
+            playback.Seek(playback.StartMs);
         return true;
+    }
+
+    /// <summary>Gets the most recently selected or active demo event message, or empty.</summary>
+    public string ActiveDemoEventText { get; private set; } = "";
+
+    /// <summary>Seeks the active demo to the specified time in milliseconds.</summary>
+    /// <param name="targetMs">The target time in milliseconds.</param>
+    public void SeekDemo(double targetMs)
+    {
+        if (Demo == null)
+            return;
+        _tickCarry = 0;
+        var savedAudio = Model?.Audio;
+        if (Model != null)
+            Model.Audio = null;
+        try
+        {
+            Demo.Seek(targetMs, afterRestore: () =>
+            {
+                _chatSeen = World.Players.Chat.Count;
+                _app.Host.Chat.Clear();
+                for (int i = 0; i < World.Players.Chat.Count; ++i)
+                {
+                    int type = i < World.Players.ChatTypes.Count ? World.Players.ChatTypes[i] : 0;
+                    if (GuiHost.ChatLineShown(World.Players.Chat[i]))
+                        _app.Host.AddChat(World.Players.Chat[i], (uint)type);
+                }
+                if (Model != null)
+                {
+                    Model.RebuildFromWorld();
+                }
+                else if (World.AlwaysDone && !_sceneTried)
+                {
+                    BuildScene();
+                    Model?.RebuildFromWorld();
+                }
+            }, warmupPacket: pkt =>
+            {
+                if (Model != null)
+                    Model.OnPacket(pkt);
+            });
+            Model?.Tick(0.032);
+            FeedControlPlayer();
+            FeedControlVehicle();
+            FeedControlTurret();
+            FeedControlImages();
+            PollGuiMode();
+        }
+        finally
+        {
+            if (Model != null)
+                Model.Audio = savedAudio;
+        }
+        UpdateActiveEventText();
+    }
+
+    /// <summary>Toggles pause on the active demo.</summary>
+    public void ToggleDemoPause()
+    {
+        if (Demo == null)
+            return;
+        if (Demo.Finished)
+        {
+            Demo.Paused = false;
+            SeekDemo(Demo.StartMs);
+            return;
+        }
+        Demo.Paused = !Demo.Paused;
+    }
+
+    /// <summary>Steps the active demo by a number of 32 ms ticks.</summary>
+    /// <param name="deltaFrames">The number of ticks to step.</param>
+    public void StepDemoFrame(int deltaFrames)
+    {
+        if (Demo == null)
+            return;
+        Demo.Paused = true;
+        SeekDemo(Demo.ClockMs + (deltaFrames * 32.0));
+    }
+
+    /// <summary>Jumps to the next or previous event marker in the active demo.</summary>
+    /// <param name="direction">Positive for next event, negative for previous event.</param>
+    /// <param name="leadMs">Milliseconds to land before the event.</param>
+    public void JumpDemoEvent(int direction, double leadMs = 3000)
+    {
+        if (Demo == null)
+            return;
+        var savedAudio = Model?.Audio;
+        if (Model != null)
+            Model.Audio = null;
+        try
+        {
+            var ev = Demo.JumpEvent(direction, leadMs, afterRestore: () =>
+            {
+                _chatSeen = World.Players.Chat.Count;
+                Model?.RebuildFromWorld();
+            }, warmupPacket: pkt => Model?.OnPacket(pkt));
+            if (ev != null)
+                ActiveDemoEventText = $"{ev.Kind}: {ev.Text}";
+            Model?.Tick(0.032);
+            FeedControlPlayer();
+            FeedControlVehicle();
+            FeedControlTurret();
+            FeedControlImages();
+            PollGuiMode();
+        }
+        finally
+        {
+            if (Model != null)
+                Model.Audio = savedAudio;
+        }
+    }
+
+    /// <summary>Adjusts demo playback speed by one preset step.</summary>
+    /// <param name="step">Positive to speed up, negative to slow down.</param>
+    public void ChangeDemoSpeed(int step) => Demo?.ChangeSpeed(step);
+
+    /// <summary>Resets demo playback speed to 1.0x.</summary>
+    public void ResetDemoSpeed() => Demo?.ResetSpeed();
+
+    private void UpdateActiveEventText()
+    {
+        if (Demo == null || Demo.Events.Count == 0)
+        {
+            ActiveDemoEventText = "";
+            return;
+        }
+        DemoEventMark? near = null;
+        double best = 4000;
+        foreach (var e in Demo.Events)
+        {
+            double dist = Math.Abs(e.TimeMs - Demo.ClockMs);
+            if (dist < best)
+            {
+                best = dist;
+                near = e;
+            }
+        }
+        ActiveDemoEventText = near != null ? $"{near.Kind}: {near.Text}" : "";
     }
 
     /// <summary>Disconnects and forgets the session and the demo.</summary>
@@ -244,14 +386,16 @@ public sealed class LiveGame : IDisposable
         _prevSet = true;
         if (Demo != null)
         {
-            if (Demo.Finished && Joined && HasScene)
+            if (Demo.Finished)
             {
-                // onPlaybackFinished() runs once through schedule (client-net.md 5.4).
-                Joined = false;
-                _app.Interp.Evaluate("schedule(\"onPlaybackFinished();\", 0);");
+                // Pause at the end of the recording so the user can rewind or scrub without leaving the view.
+                Demo.Paused = true;
             }
-            else if (!Demo.Finished)
-                Demo.StepTo(Demo.ClockMs + (now - prev));
+            else if (!Demo.Paused)
+            {
+                Demo.Advance(now - prev);
+                UpdateActiveEventText();
+            }
         }
         else if (Net != null)
         {
@@ -281,14 +425,24 @@ public sealed class LiveGame : IDisposable
             FeedControlVehicle();
             FeedControlTurret();
             FeedControlImages();
-            _tickCarry += (now - prev) / 1000.0;
-            while (_tickCarry >= 0.032)
+            if (Demo == null || !Demo.Paused)
             {
-                _tickCarry -= 0.032;
-                FeedControlPlayer();
-                Model!.Tick(0.032);
-                if (_tickCarry > 1)
+                double scale = Demo?.Speed ?? 1.0;
+                _tickCarry += ((now - prev) / 1000.0) * scale;
+                int steps = 0;
+                while (_tickCarry >= 0.032 && steps < 8)
+                {
+                    _tickCarry -= 0.032;
+                    FeedControlPlayer();
+                    Model!.Tick(0.032);
+                    ++steps;
+                }
+                if (_tickCarry > 0.256)
                     _tickCarry = 0;
+            }
+            else
+            {
+                FeedControlPlayer();
             }
         }
     }
@@ -418,6 +572,8 @@ public sealed class LiveGame : IDisposable
         _app.Log($"scene: {name}, {env.Count} environment objects, terrain visible {Scene.Terrain.Visible}");
         foreach (var q in _queued)
             Model.OnPacket(q);
+        if (IsDemo && _queued.Count == 0)
+            Model.RebuildFromWorld();
         _queued.Clear();
     }
 

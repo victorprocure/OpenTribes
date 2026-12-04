@@ -223,6 +223,7 @@ public sealed class ClientPsc
         r.Out = d.Fields;
         try
         {
+            long? serverTick = r.World.DemoVersionMinor >= 2 ? (long)r.Bits(27) : null;
             var mode = (int)r.Bits(3);
             var f = r.Flag();
             var last = unchecked((int)r.Bits(32));
@@ -237,6 +238,8 @@ public sealed class ClientPsc
             HasControl = has;
             if (!has)
             {
+                if (serverTick != null)
+                    r.Add("serverTick", serverTick.Value);
                 ControlGhost = -1;
                 d.Text = head + " control=none";
                 d.Bits = r.Pos - start;
@@ -325,6 +328,8 @@ public sealed class ClientPsc
                 if (vis.Count != 0)
                     r.Add("visibleMaskXor", vis);
             }
+            if (serverTick != null)
+                r.Add("serverTick", serverTick.Value);
             d.Text = head + " " + FieldsText(d.Fields.Skip(3));
             d.Bits = r.Pos - start;
             return d;

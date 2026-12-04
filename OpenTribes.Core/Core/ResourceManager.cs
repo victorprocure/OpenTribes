@@ -334,11 +334,47 @@ public sealed class ResourceManager
             if (dir.Length == 0 || dir[0] == '\\' || dir.Contains('.') || dir.Contains(':'))
                 continue; // allowUnsafePaths is 0 after startup
             ScanDirectory(dir, "");
+            MountSearchZip(dir);
         }
 
         foreach (var e in _list.ToArray())
             if (e.Flags == Stale && !e.HasInstance)
                 Unlink(e);
+    }
+
+    // Tribes 1.40+ packs search-path folders (for example base/lushDML.zip) beside loose directories.
+    private void MountSearchZip(string dir)
+    {
+        var zipRel = dir.Replace('/', '\\') + ".zip";
+        if (!ResolveCase(_root, ToHost(zipRel), out var hostFile) || !File.Exists(hostFile))
+            return;
+        var (path, name) = Split(zipRel, true);
+        foreach (var existing in _volumes)
+            if (existing.Path == path && existing.Name == name)
+                return;
+        var vol = new Volume { Path = path, Name = name!, Dir = path ?? "" };
+        if (!vol.Archive.Open(hostFile))
+            return;
+        IndexVolumeEntries(vol, name!, path ?? "");
+        _volumes.Add(vol);
+    }
+
+    private void IndexVolumeEntries(Volume vol, string volFile, string volDir)
+    {
+        var entries = vol.Archive.Entries();
+        for (var i = 0; i < entries.Count; ++i)
+        {
+            var ve = entries[i];
+            if (ve.Name.Length == 0)
+                continue;
+            var (epath, ename) = Split(ve.Name, true);
+            var e = CreateResource(epath, ename!, volFile, volDir);
+            e.Flags = InVolume | (ve.Compression == 1 ? Rle : ve.Compression == 3 ? Lzh : 0u);
+            e.Volume = vol;
+            e.VolumeIndex = i;
+            e.Size = ve.Size;
+            InsertBehind(e, LooseFile);
+        }
     }
 
     /// <summary>Registers a resource built at run time (action maps). It has no file, is found by lookup and iteration, and survives rescans.</summary>
@@ -409,6 +445,8 @@ public sealed class ResourceManager
                 return true;
             }
         var file = Find(volName);
+        if ((file == null || file.Flags != LooseFile) && volName.EndsWith(".vol", StringComparison.OrdinalIgnoreCase))
+            file = Find(volName[..^4] + ".zip");
         if (file == null || file.Flags != LooseFile)
             return false;
 
@@ -417,22 +455,7 @@ public sealed class ResourceManager
         if (!vol.Archive.Open(hostFile))
             return false;
 
-        var volFile = file.FileName;
-        var volDir = file.FilePath;
-        var entries = vol.Archive.Entries();
-        for (var i = 0; i < entries.Count; ++i)
-        {
-            var ve = entries[i];
-            if (ve.Name.Length == 0)
-                continue;
-            var (epath, ename) = Split(ve.Name, true);
-            var e = CreateResource(epath, ename!, volFile, volDir);
-            e.Flags = InVolume | (ve.Compression == 1 ? Rle : ve.Compression == 3 ? Lzh : 0u);
-            e.Volume = vol;
-            e.VolumeIndex = i;
-            e.Size = ve.Size;
-            InsertBehind(e, LooseFile);
-        }
+        IndexVolumeEntries(vol, file.FileName, file.FilePath);
         _volumes.Add(vol);
         return true;
     }

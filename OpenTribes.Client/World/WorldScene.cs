@@ -117,6 +117,7 @@ public sealed class WorldScene : IDisposable
         var scene = new WorldScene(dev) { MissionName = missionName };
         var pal = all.FirstOrDefault(o => o.Class == "SimPalette");
         var bank = pal != null ? GfxAssets.LoadPalette(res, pal.Get("fileName")) : null;
+        var hasPalette = bank != null;
         bank ??= PaletteTables.Grayscale();
         scene.Assets = new WorldAssets(res, bank) { Gamma = gamma };
         scene.HazeColor = scene.Assets.HazeColor();
@@ -178,6 +179,14 @@ public sealed class WorldScene : IDisposable
             double[] sc = sky.GetVector("skyColor"), hc = sky.GetVector("hazeColor");
             static (float, float, float) C(double[] v) => ((float)Math.Clamp(Finite(v[0]), 0, 1), (float)Math.Clamp(Finite(v[1]), 0, 1), (float)Math.Clamp(Finite(v[2]), 0, 1));
             scene.Sky = new SkyRenderer(dev, scene.Assets, mats, tex, sky.GetDouble("size", 600), sky.GetDouble("featurePosition", 0), visible, C(sc), C(hc));
+            if (!hasPalette)
+            {
+                var hcol = C(hc);
+                if (hcol.Item1 > 0 || hcol.Item2 > 0 || hcol.Item3 > 0)
+                    scene.HazeColor = hcol;
+                else if (scene.Sky.Textured)
+                    scene.HazeColor = scene.Sky.SolidColor;
+            }
             if (scene.Sky.Textured)
                 scene.ClearColor = scene.Sky.SolidColor;
             else

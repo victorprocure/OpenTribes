@@ -26,6 +26,8 @@ public sealed class ClientDataBlocks
     public Dictionary<int, int> Counts { get; } = [];
     /// <summary>The blocks received, by group and index.</summary>
     public Dictionary<(int Group, int Index), ClientDataBlock> Blocks { get; } = [];
+    /// <summary>True when DataBlockEvent uses 32-bit count and index values.</summary>
+    public bool WideHeader { get; set; }
     /// <summary>True once dataFinished() was evaluated (docs/client-net.md 2.6 step 3).</summary>
     public bool Finished { get; set; }
     /// <summary>The number of blocks received.</summary>
@@ -74,14 +76,14 @@ public sealed class ClientDataBlocks
 
     private static readonly Dictionary<string, E[]> Layouts = new()
     {
-        ["GameBase"] = [new E("si", "mapFilter", 8), S("mapIcon"), S("description")],
+        ["GameBase"] = [new E("si", "mapFilter", 8), S("mapIcon"), S("description"), new E("v12str", "className")],
         ["ShapeBase"] = [ GameBase, Shape("shapeFile"), S("shieldShapeName"), I("unnamed@0x44", 8, 1), I("shadowDetailMask", 8, 0),
             I("explosionId", 8, 1), I("damageSkinData", 8, 1), I32("debrisId"), F("maxEnergy"), new E("seqsound"), Flag("isPerspective") ],
         ["StaticBase"] = [ShapeBase, I("sfxAmbient", 8, 1), Flag("isTranslucent"), Flag("disableCollision")],
         ["Projectile"] = [ GameBase, Shape("bulletShapeName"), I32("explosionTag"), I32("expRandCycle"), Flag("collideWithOwner"),
             I32("ownerGraceMS"), F("collisionRadius"), F("mass"), F("field@0x68"), F("field@0x6c"), F("field@0x70"), F("totalTime"),
             F("liveTime"), F("field@0x7c"), Flag("isVisible"), F("lightRange"), F("lightColor.r"), F("lightColor.g"), F("lightColor.b"),
-            I32("soundId"), F("explosionRadius") ],
+            I32("soundId"), F("explosionRadius"), new E("v12f32", "v12a"), new E("v12f32", "v12b") ],
         ["sensor"] = [StaticBase, I32("range"), I32("dopplerVelocity"), Flag("supression"), Flag("pinger")],
         ["vehicle"] = Cat([ StaticBase, F("mass"), F("drag"), F("density"), F("maxSpeed"), F("minSpeed"), Raw("visibleDriver", 1),
             I32("driverPose"), I("fireSound", 8, 1), I("damageSound", 8, 1), I("mountSound", 8, 1), I("dismountSound", 8, 1),
@@ -136,7 +138,7 @@ public sealed class ClientDataBlocks
             I32("ammoType"), F("activateTime"), F("fireTime"), F("reloadTime"), F("spinUpTime"), F("spinDownTime"), F("mass"),
             I("sfxActivate", 8, 1), I("sfxFire", 8, 1), I("sfxReady", 8, 1), I("sfxReload", 8, 1), I("sfxSpinUp", 8, 1),
             I("sfxSpinDown", 8, 1), I32("lightType"), F("lightRadius"), F("lightTime"), F("lightColor.x"), F("lightColor.y"),
-            F("lightColor.z"), F("minEnergy"), F("maxEnergy") ],
+            F("lightColor.z"), F("minEnergy"), F("maxEnergy"), new E("v12byte", "accuFire") ],
         "!moveable" => [ StaticBase, Flag("displace"), Flag("blockForward"), Flag("blockBackward"), I("sfxStart", 8, 1),
             I("sfxStop", 8, 1), I("sfxRun", 8, 1), I("sfxBlocked", 8, 1), F("speed") ],
         "!flier" => [ Vehicle, F("maxBank"), F("maxPitch"), F("lift"), F("maxAlt"), F("maxVertical"), F("accel"),
@@ -222,6 +224,18 @@ public sealed class ClientDataBlocks
                     break;
                 case "flag":
                     r.AddFlag(e.N);
+                    break;
+                case "v12byte":
+                    if (r.World.DemoVersionMinor >= 2)
+                        r.Add(e.N, (long)r.Bits(8));
+                    break;
+                case "v12str":
+                    if (r.World.DemoVersionMinor >= 2)
+                        r.Add(e.N, r.Str());
+                    break;
+                case "v12f32":
+                    if (r.World.DemoVersionMinor >= 2)
+                        r.AddF32(e.N);
                     break;
                 case "unit":
                     r.Add(e.N, r.Unit((uint)e.A) * e.S);
@@ -336,11 +350,15 @@ public sealed class ClientDataBlocks
     public void ReadEvent(ClientReader r, out string summary)
     {
         var group = (int)r.Bits(6);
-        int count = (int)r.Bits(8), index = (int)r.Bits(8);
+        uint headerBits = WideHeader ? 32u : 8u;
+        uint rawCount = r.Bits(headerBits), rawIndex = r.Bits(headerBits);
+        int count = (int)rawCount;
+        bool noBlock = WideHeader ? rawIndex == uint.MaxValue : rawIndex == 255;
+        int index = noBlock ? -1 : (int)rawIndex;
         Counts[group] = count;
         r.Add("group", (long)group);
         r.Add("count", (long)count);
-        if (index == 255)
+        if (noBlock)
         {
             r.Add("index", -1L);
             summary = "group=" + group + " count=" + count + " index=none";
