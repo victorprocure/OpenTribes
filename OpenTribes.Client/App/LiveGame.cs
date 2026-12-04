@@ -384,8 +384,7 @@ public sealed class LiveGame : IDisposable
                 _chatSeen = World.Players.Chat.Count;
                 Model?.RebuildFromWorld();
             }, warmupPacket: pkt => Model?.OnPacket(pkt));
-            if (ev != null)
-                ActiveDemoEventText = $"{ev.Kind}: {ev.Text}";
+            UpdateActiveEventText();
             Model?.Tick(0.032);
             FeedControlPlayer();
             FeedControlVehicle();
@@ -414,18 +413,19 @@ public sealed class LiveGame : IDisposable
             ActiveDemoEventText = "";
             return;
         }
-        DemoEventMark? near = null;
-        double best = 4000;
+        // Only display events at or after the moment they occur (never spoil future kills/deaths).
+        DemoEventMark? latest = null;
+        double bestAge = 4500;
         foreach (var e in Demo.Events)
         {
-            double dist = Math.Abs(e.TimeMs - Demo.ClockMs);
-            if (dist < best)
+            double age = Demo.ClockMs - e.TimeMs;
+            if (age >= 0 && age <= bestAge)
             {
-                best = dist;
-                near = e;
+                bestAge = age;
+                latest = e;
             }
         }
-        ActiveDemoEventText = near != null ? $"{near.Kind}: {near.Text}" : "";
+        ActiveDemoEventText = latest != null ? $"{latest.Kind}: {latest.Text}" : "";
     }
 
     /// <summary>Disconnects and forgets the session and the demo.</summary>

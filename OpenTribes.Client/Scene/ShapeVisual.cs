@@ -123,6 +123,7 @@ public class ShapeVisual : Visual
     protected double SpinZ { get; set; }
     /// <summary>The seconds since the ghost was created.</summary>
     protected double Age { get; set; }
+    private double _itemVx, _itemVy, _itemVz;
     private (RenderShape, string) _preloaded;
 
     /// <inheritdoc/>
@@ -372,6 +373,16 @@ public class ShapeVisual : Visual
         }
         if (u.Fields.Any(f => f.Name == "rotZ") && Group is 5 or 23)
             Yaw = Num("rotZ") * Math.PI * 2;
+        if (Group is 5 or 23)
+        {
+            if (Num("atRest", 1) != 0)
+                (_itemVx, _itemVy, _itemVz) = (0, 0, 0);
+            else if (u.Fields.Any(f => f.Name == "vel"))
+            {
+                var v = Vec("vel");
+                (_itemVx, _itemVy, _itemVz) = (v[0], v[1], v[2]);
+            }
+        }
         foreach (var f in u.Fields)
             if (f.Name == "threads")
                 foreach (var s in ThreadSlot.ParseAll(f.Value))
@@ -687,8 +698,13 @@ public class ShapeVisual : Visual
         Age += dt;
         if (Inst == null)
             return;
-        if (Group is 5 or 23 && Num("rotates") != 0 && Num("atRest", 1) != 0)
-            SpinZ += 3.0 * dt;   // Item_clientUpdate: spin about z at 3 rad/s (3.5)
+        if (Group is 5 or 23)
+        {
+            if (Num("rotates") != 0 && Num("atRest", 1) != 0)
+                SpinZ += 3.0 * dt;   // Item_clientUpdate: spin about z at 3 rad/s (3.5)
+            else if (HavePos && Num("atRest", 1) == 0 && dt > 0)
+                TickThrownItem(dt);
+        }
         foreach (var t in Slots)
             if (t != null)
                 Inst.Advance(t, dt);
@@ -704,6 +720,74 @@ public class ShapeVisual : Visual
         }
         if (Group == 10)
             TickFlier(dt);
+    }
+
+    // Integrates a thrown item (for example a passed flag) under Tribes gravity (-20 m/s^2) with terrain/interior bounce between server updates.
+    private void TickThrownItem(double dt)
+    {
+        const double Gravity = -20.0;
+        double drag = Block != null ? Db.Num(Block, "drag", 0.0) : 0.0;
+        double elasticity = Block != null ? Math.Clamp(Db.Num(Block, "elasticity", 0.25), 0.0, 0.95) : 0.25;
+        double friction = Block != null ? Math.Clamp(Db.Num(Block, "friction", 0.6), 0.0, 1.0) : 0.6;
+
+        double nx = X + (_itemVx * dt);
+        double ny = Y + (_itemVy * dt);
+        double nz = Z + (_itemVz * dt) + (0.5 * Gravity * dt * dt);
+        _itemVz += Gravity * dt;
+
+        if (drag > 0)
+        {
+            double damp = Math.Max(0.0, 1.0 - (drag * 0.05 * dt));
+            _itemVx *= damp;
+            _itemVy *= damp;
+            _itemVz *= damp;
+        }
+
+        // Check interior surfaces along the step segment first.
+        double dx = nx - X, dy = ny - Y, dz = nz - Z;
+        double len = Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
+        if (len > 1e-5 && M.DebrisWorld is { } probe)
+        {
+            var (hit, t, hnx, hny, hnz) = probe(X, Y, Z, dx / len, dy / len, dz / len, len);
+            if (hit && t >= 0 && t <= len)
+            {
+                double back = Math.Max(0.0, t - 0.05);
+                nx = X + ((dx / len) * back);
+                ny = Y + ((dy / len) * back);
+                nz = Z + ((dz / len) * back);
+                double vn = (_itemVx * hnx) + (_itemVy * hny) + (_itemVz * hnz);
+                if (vn < 0)
+                {
+                    double tang = Math.Max(0.0, 1.0 - (friction * 0.5));
+                    double vnx = vn * hnx, vny = vn * hny, vnz = vn * hnz;
+                    _itemVx = ((_itemVx - vnx) * tang) - (vnx * elasticity);
+                    _itemVy = ((_itemVy - vny) * tang) - (vny * elasticity);
+                    _itemVz = ((_itemVz - vnz) * tang) - (vnz * elasticity);
+                }
+            }
+        }
+
+        // Keep the item above terrain and bounce on impact.
+        if (M.Terrain != null)
+        {
+            float th = 0;
+            var tn = new OpenTribes.World.Vec3(0, 0, 1);
+            if (M.Terrain.Height((float)nx, (float)ny, ref th, ref tn) && nz < th)
+            {
+                nz = th;
+                double vn = (_itemVx * tn.X) + (_itemVy * tn.Y) + (_itemVz * tn.Z);
+                if (vn < 0)
+                {
+                    double tang = Math.Max(0.0, 1.0 - (friction * 0.5));
+                    double vnx = vn * tn.X, vny = vn * tn.Y, vnz = vn * tn.Z;
+                    _itemVx = ((_itemVx - vnx) * tang) - (vnx * elasticity);
+                    _itemVy = ((_itemVy - vny) * tang) - (vny * elasticity);
+                    _itemVz = ((_itemVz - vnz) * tang) - (vnz * elasticity);
+                }
+            }
+        }
+
+        (X, Y, Z) = (nx, ny, nz);
     }
 
     // ShapeBase::startFadeOut / startFadeIn (0044e..., client side of the 0x200 mask): a fade that is not running starts now. Reversing a

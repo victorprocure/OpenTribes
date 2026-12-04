@@ -25,7 +25,8 @@ public sealed class DemoHudOverlay
     private DemoPlayback? _cachedDemo;
     private int _cachedTrackW;
     private byte[] _trackBuckets = [];
-    private int _maCount, _capCount, _killCount, _deathCount;
+    private readonly List<(int Col, int Team)> _captureMarks = [];
+    private int _totalMa, _totalBe, _totalDs, _totalOtherCap;
 
     /// <summary>True when the bottom HUD bar is visible.</summary>
     public bool Visible { get; set; } = true;
@@ -193,12 +194,13 @@ public sealed class DemoHudOverlay
         double frac = demo.DurationMs > 0 ? Math.Clamp(demo.ClockMs / demo.DurationMs, 0, 1) : 0;
         int fillW = (int)Math.Round(_trackW * frac);
         long tenths = (long)Math.Floor(Math.Max(0, demo.ClockMs) / 100.0);
+        var (maNow, beNow, dsNow, otherCapNow, kNow, dNow) = CountEventsUpTo(demo, demo.ClockMs);
         string barKey = string.Create(CultureInfo.InvariantCulture,
-            $"{_barW}x{_barH}|{scale}|{tenths}|{fillW}|{(demo.Paused ? 1 : 0)}|{demo.Speed:0.##}|{hoveredId}|{game.ActiveDemoEventText}|{game.DemoName}|{_maCount},{_capCount},{_killCount},{_deathCount}");
+            $"{_barW}x{_barH}|{scale}|{tenths}|{fillW}|{(demo.Paused ? 1 : 0)}|{demo.Speed:0.##}|{hoveredId}|{game.ActiveDemoEventText}|{game.DemoName}|{maNow},{beNow},{dsNow},{otherCapNow},{kNow},{dNow}");
 
         if (_barBmp == null || _barBmp.Width != _barW || _barBmp.Height != _barH || _barCacheKey != barKey)
         {
-            RasterizeBar(dev, game, demo, scale, fillW, hoveredId);
+            RasterizeBar(dev, game, demo, scale, fillW, hoveredId, maNow, beNow, dsNow, otherCapNow, kNow, dNow);
             _barCacheKey = barKey;
         }
         if (_barBmp != null)
@@ -212,7 +214,12 @@ public sealed class DemoHudOverlay
             string tip = FormatClock(hoverMs);
             var near = FindNearestEvent(demo, hoverMs, Math.Max(1500, demo.DurationMs * 0.015));
             if (near != null)
-                tip += " | " + near.Kind + ": " + near.Text;
+            {
+                string tag = near.Kind == DemoEventKind.Capture
+                    ? (near.Team == 0 ? "BE CAP" : near.Team == 1 ? "DS CAP" : "CAP")
+                    : near.Kind.ToString().ToUpperInvariant();
+                tip += " | " + tag + ": " + near.Text;
+            }
             int maxTip = Math.Max(16, (_barW / (6 * scale)) - 4);
             if (tip.Length > maxTip)
                 tip = tip[..(maxTip - 2)] + "..";
@@ -236,6 +243,28 @@ public sealed class DemoHudOverlay
         }
     }
 
+    private static (int Ma, int Be, int Ds, int OtherCap, int Kill, int Death) CountEventsUpTo(DemoPlayback demo, double clockMs)
+    {
+        int ma = 0, be = 0, ds = 0, other = 0, kill = 0, death = 0;
+        foreach (var ev in demo.Events)
+        {
+            if (ev.TimeMs > clockMs)
+                break;
+            switch (ev.Kind)
+            {
+                case DemoEventKind.Midair: ++ma; break;
+                case DemoEventKind.Capture:
+                    if (ev.Team == 0) ++be;
+                    else if (ev.Team == 1) ++ds;
+                    else ++other;
+                    break;
+                case DemoEventKind.Kill: ++kill; break;
+                default: ++death; break;
+            }
+        }
+        return (ma, be, ds, other, kill, death);
+    }
+
     private void EnsureTrackBuckets(DemoPlayback demo)
     {
         if (ReferenceEquals(_cachedDemo, demo) && _cachedTrackW == _trackW)
@@ -243,27 +272,33 @@ public sealed class DemoHudOverlay
         _cachedDemo = demo;
         _cachedTrackW = _trackW;
         _trackBuckets = new byte[Math.Max(1, _trackW)];
-        _maCount = _capCount = _killCount = _deathCount = 0;
+        _captureMarks.Clear();
+        _totalMa = _totalBe = _totalDs = _totalOtherCap = 0;
 
         foreach (var ev in demo.Events)
         {
-            byte prio;
+            byte prio = 0;
             switch (ev.Kind)
             {
                 case DemoEventKind.Midair:
-                    ++_maCount;
-                    prio = 4;
-                    break;
-                case DemoEventKind.Capture:
-                    ++_capCount;
+                    ++_totalMa;
                     prio = 3;
                     break;
+                case DemoEventKind.Capture:
+                    if (ev.Team == 0) ++_totalBe;
+                    else if (ev.Team == 1) ++_totalDs;
+                    else ++_totalOtherCap;
+                    if (demo.DurationMs > 0 && _trackW > 0)
+                    {
+                        double cf = Math.Clamp(ev.TimeMs / demo.DurationMs, 0, 1);
+                        int ccol = Math.Clamp((int)Math.Round((_trackW - 1) * cf), 0, _trackW - 1);
+                        _captureMarks.Add((ccol, ev.Team));
+                    }
+                    continue;
                 case DemoEventKind.Kill:
-                    ++_killCount;
                     prio = 2;
                     break;
                 default:
-                    ++_deathCount;
                     prio = 1;
                     break;
             }
@@ -277,7 +312,8 @@ public sealed class DemoHudOverlay
         }
     }
 
-    private void RasterizeBar(IGfxDevice dev, LiveGame game, DemoPlayback demo, int scale, int fillW, string hoveredId)
+    private void RasterizeBar(IGfxDevice dev, LiveGame game, DemoPlayback demo, int scale, int fillW, string hoveredId,
+        int maNow, int beNow, int dsNow, int otherCapNow, int kNow, int dNow)
     {
         if (_barBmp == null || _barBmp.Width != _barW || _barBmp.Height != _barH)
         {
@@ -348,7 +384,7 @@ public sealed class DemoHudOverlay
         if (fillW > 0)
             FillBox(px, w, h, tx, ty, fillW, _trackH, 84, 176, 146, 236);
 
-        // Deduplicated event ticks along the timeline track.
+        // Deduplicated combat event ticks along the timeline track.
         int tickW = Math.Max(2, scale);
         for (int col = 0; col < _trackBuckets.Length; ++col)
         {
@@ -357,12 +393,26 @@ public sealed class DemoHudOverlay
                 continue;
             (byte r, byte g, byte b, int topPad) = prio switch
             {
-                4 => ((byte)255, (byte)208, (byte)64, -2 * scale),
-                3 => ((byte)72, (byte)224, (byte)240, -1 * scale),
+                3 => ((byte)255, (byte)220, (byte)64, -2 * scale),
                 2 => ((byte)96, (byte)224, (byte)132, 0),
-                _ => ((byte)238, (byte)96, (byte)96, 2 * scale),
+                _ => ((byte)204, (byte)112, (byte)132, 3 * scale),
             };
-            FillBox(px, w, h, tx + col, ty + topPad, tickW, _trackH - topPad, r, g, b, 246);
+            FillBox(px, w, h, tx + col, ty + topPad, tickW, _trackH - topPad, r, g, b, 244);
+        }
+
+        // Flag capture markers drawn on top, color-coded by scoring team (BE orange-red vs DS cyan).
+        int capW = Math.Max(3, scale + 1);
+        foreach (var (col, team) in _captureMarks)
+        {
+            (byte r, byte g, byte b) = team switch
+            {
+                0 => ((byte)255, (byte)86, (byte)56),   // Blood Eagle (BE)
+                1 => ((byte)56, (byte)224, (byte)255),  // Diamond Sword (DS)
+                _ => ((byte)196, (byte)124, (byte)255), // Other team
+            };
+            int cx = tx + Math.Clamp(col - (capW / 2), 0, Math.Max(0, _trackW - capW));
+            FillBox(px, w, h, cx, ty - (3 * scale), capW, _trackH + (3 * scale), r, g, b, 255);
+            FillBox(px, w, h, cx, ty - (3 * scale), capW, scale, 255, 255, 255, 240);
         }
 
         // Playhead knob.
@@ -384,15 +434,37 @@ public sealed class DemoHudOverlay
                 hover ? (byte)255 : (byte)216, hover ? (byte)255 : (byte)230, hover ? (byte)255 : (byte)226);
         }
 
-        // Event count summary on the right of the button row when space permits.
+        // Live running counts up to the current playback clock on the right of the button row.
         if (_buttons.Count > 0)
         {
             int rightStart = (_buttons[^1].X - _barX) + _buttons[^1].W + (8 * scale);
-            string summary = $"MA:{_maCount} CAP:{_capCount} K:{_killCount} D:{_deathCount}  [H:HIDE]";
-            int sw = Measure(summary, scale);
-            int sx = w - pad - sw;
+            int sy = (_buttons[0].Y - _barY) + ((_buttons[0].H - (7 * scale)) / 2);
+            var segments = new List<(string Text, byte R, byte G, byte B)>();
+            if (_totalBe > 0 || _totalDs > 0)
+            {
+                segments.Add(($"BE:{beNow}", 255, 108, 76));
+                segments.Add(($" DS:{dsNow}", 76, 228, 255));
+            }
+            else if (_totalOtherCap > 0)
+            {
+                segments.Add(($"CAP:{otherCapNow}", 196, 148, 255));
+            }
+            if (_totalMa > 0)
+                segments.Add(($" MA:{maNow}", 255, 220, 84));
+            segments.Add(($" K:{kNow} D:{dNow}  [H:HIDE]", 176, 202, 196));
+
+            int totalW = 0;
+            foreach (var seg in segments)
+                totalW += Measure(seg.Text, scale);
+            int sx = w - pad - totalW;
             if (sx > rightStart)
-                DrawTextBuf(px, w, h, sx, (_buttons[0].Y - _barY) + ((_buttons[0].H - (7 * scale)) / 2), summary, scale, 166, 192, 186);
+            {
+                foreach (var seg in segments)
+                {
+                    DrawTextBuf(px, w, h, sx, sy, seg.Text, scale, seg.R, seg.G, seg.B);
+                    sx += Measure(seg.Text, scale);
+                }
+            }
         }
 
         dev.FlushTexture(_barBmp);

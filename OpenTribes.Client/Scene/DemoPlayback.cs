@@ -21,7 +21,8 @@ public enum DemoEventKind
 /// <param name="Kind">The event category.</param>
 /// <param name="Text">The event description.</param>
 /// <param name="IsPov">True when the recorded POV player is directly involved.</param>
-public sealed record DemoEventMark(double TimeMs, DemoEventKind Kind, string Text, bool IsPov = false);
+/// <param name="Team">The scoring team index for captures (0 = Blood Eagle, 1 = Diamond Sword, -1 = unknown).</param>
+public sealed record DemoEventMark(double TimeMs, DemoEventKind Kind, string Text, bool IsPov = false, int Team = -1);
 
 /// <summary>Plays a <c>.rec</c> demo with periodic in-memory checkpoints for fast seeking, rewind, pause, and speed control.</summary>
 public sealed class DemoPlayback
@@ -118,7 +119,31 @@ public sealed class DemoPlayback
             return slash > 0 ? weapon[..slash] : weapon;
         }
 
-        void AddUnique(double timeMs, DemoEventKind kind, string text, bool isPov, double dedupeMs = 500)
+        int PlayerTeam(string id)
+        {
+            if (!int.TryParse(id, out var slot) || w.Players.Get(slot) is not { } p || p.Team < 0)
+                return -1;
+            if (w.Players.Teams.TryGetValue(p.Team, out var tm))
+            {
+                if (tm.Name.Contains("Blood Eagle", StringComparison.OrdinalIgnoreCase))
+                    return 0;
+                if (tm.Name.Contains("Diamond Sword", StringComparison.OrdinalIgnoreCase))
+                    return 1;
+            }
+            return p.Team;
+        }
+
+        int CaptureTeamFromText(string text)
+        {
+            // Capturing the Blood Eagle flag scores for Diamond Sword (1), and vice versa.
+            if (text.Contains("Blood Eagle flag", StringComparison.OrdinalIgnoreCase))
+                return 1;
+            if (text.Contains("Diamond Sword flag", StringComparison.OrdinalIgnoreCase))
+                return 0;
+            return -1;
+        }
+
+        void AddUnique(double timeMs, DemoEventKind kind, string text, bool isPov, double dedupeMs = 500, int team = -1)
         {
             for (int k = rawEvents.Count - 1; k >= 0; --k)
             {
@@ -131,11 +156,12 @@ public sealed class DemoPlayback
                 {
                     // Merge duplicate reports (for example remoteFlagCaptured plus the chat capture message).
                     string bestText = text.Length > prev.Text.Length ? text : prev.Text;
-                    rawEvents[k] = prev with { Text = bestText, IsPov = prev.IsPov || isPov };
+                    int bestTeam = prev.Team >= 0 ? prev.Team : team;
+                    rawEvents[k] = prev with { Text = bestText, IsPov = prev.IsPov || isPov, Team = bestTeam };
                     return;
                 }
             }
-            rawEvents.Add(new(timeMs, kind, text, isPov));
+            rawEvents.Add(new(timeMs, kind, text, isPov, team));
         }
 
         w.OnRemoteCall = (name, args) =>
@@ -152,7 +178,8 @@ public sealed class DemoPlayback
                         IsPovClient(args[0]) || IsPovClient(args[1]));
                     break;
                 case "flagcaptured" when args.Length >= 2:
-                    AddUnique(currentMs, DemoEventKind.Capture, $"{PlayerName(args[1])} captured a flag", IsPovClient(args[1]));
+                    AddUnique(currentMs, DemoEventKind.Capture, $"{PlayerName(args[1])} captured a flag",
+                        IsPovClient(args[1]), team: PlayerTeam(args[1]));
                     break;
                 case "killtrak" when args.Length >= 3:
                     AddKillMark(args[0], args[1], args[2]);
@@ -216,7 +243,7 @@ public sealed class DemoPlayback
                     if (text.Length == 0)
                         continue;
                     if (type == 0 && text.Contains("captured the ", StringComparison.OrdinalIgnoreCase) && text.Contains("flag", StringComparison.OrdinalIgnoreCase))
-                        AddUnique(currentMs, DemoEventKind.Capture, text, MentionsPov(text));
+                        AddUnique(currentMs, DemoEventKind.Capture, text, MentionsPov(text), team: CaptureTeamFromText(text));
                     else if (text.Contains("midair", StringComparison.OrdinalIgnoreCase) || text.Contains("mid-air", StringComparison.OrdinalIgnoreCase))
                         AddUnique(currentMs, DemoEventKind.Midair, text, MentionsPov(text));
                     else if (!sawStructuredKills && currentMs - lastRemoteKillMs > 250 &&
