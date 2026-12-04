@@ -22,6 +22,8 @@ public sealed class DemoHudOverlay
     private PbmpBitmap? _tipBmp;
     private string _tipCacheKey = "";
     private int _tipX, _tipY;
+    private PbmpBitmap? _chatBmp;
+    private string _chatCacheKey = "";
     private DemoPlayback? _cachedDemo;
     private int _cachedTrackW;
     private byte[] _trackBuckets = [];
@@ -30,6 +32,8 @@ public sealed class DemoHudOverlay
 
     /// <summary>True when the bottom HUD bar is visible.</summary>
     public bool Visible { get; set; } = true;
+    /// <summary>True when the top-left chat log overlay is visible.</summary>
+    public bool ChatVisible { get; set; } = true;
 
     /// <summary>Handles a demo transport key press.</summary>
     /// <param name="game">The active live game.</param>
@@ -99,6 +103,14 @@ public sealed class DemoHudOverlay
                 if (repeat) return true;
                 Visible = !Visible;
                 _dragging = false;
+                return true;
+            case 6:  // C
+                if (repeat) return true;
+                ChatVisible = !ChatVisible;
+                return true;
+            case 16: // M
+                if (repeat) return true;
+                game.ToggleDemoMute();
                 return true;
             default:
                 return false;
@@ -172,12 +184,17 @@ public sealed class DemoHudOverlay
     /// <param name="game">The active live game.</param>
     public void Render(IGfxDevice dev, LiveGame? game)
     {
-        if (game?.Demo == null || !Visible)
+        if (game?.Demo == null)
             return;
         var demo = game.Demo;
         _lastW = dev.Width;
         _lastH = dev.Height;
         int scale = dev.Width >= 1100 ? 2 : 1;
+
+        if (ChatVisible)
+            RenderChat(dev, game, scale);
+        if (!Visible)
+            return;
         ComputeLayout(dev.Width, dev.Height, demo);
         EnsureTrackBuckets(demo);
 
@@ -196,7 +213,7 @@ public sealed class DemoHudOverlay
         long tenths = (long)Math.Floor(Math.Max(0, demo.ClockMs) / 100.0);
         var (maNow, beNow, dsNow, otherCapNow, kNow, dNow) = CountEventsUpTo(demo, demo.ClockMs);
         string barKey = string.Create(CultureInfo.InvariantCulture,
-            $"{_barW}x{_barH}|{scale}|{tenths}|{fillW}|{(demo.Paused ? 1 : 0)}|{demo.Speed:0.##}|{hoveredId}|{game.ActiveDemoEventText}|{game.DemoName}|{maNow},{beNow},{dsNow},{otherCapNow},{kNow},{dNow}");
+            $"{_barW}x{_barH}|{scale}|{tenths}|{fillW}|{(demo.Paused ? 1 : 0)}|{(game.IsDemoMuted ? 1 : 0)}|{demo.Speed:0.##}|{hoveredId}|{game.ActiveDemoEventText}|{game.DemoName}|{maNow},{beNow},{dsNow},{otherCapNow},{kNow},{dNow}");
 
         if (_barBmp == null || _barBmp.Width != _barW || _barBmp.Height != _barH || _barCacheKey != barKey)
         {
@@ -350,6 +367,15 @@ public sealed class DemoHudOverlay
         DrawTextBuf(px, w, h, x + (4 * scale), y1 + scale, state, scale, 10, 14, 16);
         x += badgeW + (6 * scale);
 
+        if (game.IsDemoMuted)
+        {
+            const string muteLabel = "MUTE";
+            int mw = Measure(muteLabel, scale) + (6 * scale);
+            FillBox(px, w, h, x, y1 - scale, mw, badgeH, 186, 56, 56, 244);
+            DrawTextBuf(px, w, h, x + (3 * scale), y1 + scale, muteLabel, scale, 250, 244, 244);
+            x += mw + (6 * scale);
+        }
+
         // Speed badge.
         string speedText = demo.Speed.ToString("0.##", CultureInfo.InvariantCulture) + "X";
         int spdW = Measure(speedText, scale) + (8 * scale);
@@ -490,6 +516,88 @@ public sealed class DemoHudOverlay
         FillBox(px, tw, th, 0, th - 2, tw, 2, 96, 176, 148, 232);
         DrawTextBuf(px, tw, th, 4 * scale, 3 * scale, tip, scale, 232, 244, 240);
         dev.FlushTexture(_tipBmp);
+    }
+
+    private void RenderChat(IGfxDevice dev, LiveGame game, int scale)
+    {
+        var pm = game.World.Players;
+        int total = pm.Chat.Count;
+        if (total == 0)
+            return;
+
+        // Collect up to the last 7 non-empty displayable chat lines.
+        const int MaxLines = 7;
+        int chatScale = scale;
+        int maxPanelW = Math.Max(260, Math.Min(dev.Width - (20 * scale), (int)(dev.Width * 0.74)));
+        int padX = 6 * chatScale;
+        int padY = 5 * chatScale;
+        int maxChars = Math.Max(24, (maxPanelW - (padX * 2)) / (6 * chatScale));
+
+        var lines = new List<(string Text, int Type)>(MaxLines);
+        for (int i = total - 1; i >= 0 && lines.Count < MaxLines; --i)
+        {
+            string clean = pm.StripVoice(pm.Chat[i]).Replace('\t', ' ').Trim();
+            if (clean.Length == 0)
+                continue;
+            int type = i < pm.ChatTypes.Count ? pm.ChatTypes[i] : 0;
+            if (clean.Length > maxChars)
+                clean = clean[..(maxChars - 2)] + "..";
+            lines.Add((clean, type));
+        }
+        if (lines.Count == 0)
+            return;
+        lines.Reverse();
+
+        int maxLineW = 0;
+        foreach (var (text, _) in lines)
+            maxLineW = Math.Max(maxLineW, Measure(text, chatScale));
+        int lineStep = (7 * chatScale) + (4 * chatScale);
+        int cw = Math.Min(maxPanelW, maxLineW + (padX * 2));
+        int ch = (padY * 2) + (lines.Count * lineStep) - (2 * chatScale);
+        if (cw <= 0 || ch <= 0)
+            return;
+
+        string lastText = lines[^1].Text;
+        string key = string.Create(CultureInfo.InvariantCulture, $"{cw}x{ch}|{total}|{lines.Count}|{lastText}");
+        if (_chatBmp == null || _chatBmp.Width != cw || _chatBmp.Height != ch || _chatCacheKey != key)
+        {
+            if (_chatBmp == null || _chatBmp.Width != cw || _chatBmp.Height != ch)
+            {
+                if (_chatBmp != null)
+                    dev.FlushTexture(_chatBmp);
+                _chatBmp = new PbmpBitmap
+                {
+                    Width = cw,
+                    Height = ch,
+                    Depth = 32,
+                    Attributes = BitmapAttributes.Transparent | BitmapAttributes.OwnsMemory,
+                    Pixels = new byte[cw * ch * 4],
+                };
+            }
+            var px = _chatBmp.Pixels;
+            FillBox(px, cw, ch, 0, 0, cw, ch, 10, 15, 18, 172);
+            FillBox(px, cw, ch, 0, 0, 2, ch, 76, 146, 128, 220);
+
+            int cy = padY;
+            foreach (var (text, type) in lines)
+            {
+                (byte r, byte g, byte b) = type switch
+                {
+                    1 => ((byte)255, (byte)224, (byte)112), // Server broadcast
+                    2 => ((byte)144, (byte)232, (byte)248), // Global chat
+                    3 => ((byte)116, (byte)238, (byte)136), // Team chat
+                    4 => ((byte)255, (byte)196, (byte)92),  // Commander order
+                    _ when text.Contains("Blood Eagle flag", StringComparison.OrdinalIgnoreCase) => ((byte)76, (byte)228, (byte)255),
+                    _ when text.Contains("Diamond Sword flag", StringComparison.OrdinalIgnoreCase) => ((byte)255, (byte)112, (byte)80),
+                    _ => ((byte)224, (byte)230, (byte)222), // System message
+                };
+                DrawTextBuf(px, cw, ch, padX, cy, text, chatScale, r, g, b);
+                cy += lineStep;
+            }
+            dev.FlushTexture(_chatBmp);
+            _chatCacheKey = key;
+        }
+        dev.Blit(_chatBmp, 10 * scale, 10 * scale);
     }
 
     private static void FillBox(byte[] px, int w, int h, int x, int y, int bw, int bh, byte r, byte g, byte b, byte a)

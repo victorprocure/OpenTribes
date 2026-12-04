@@ -94,7 +94,7 @@ public sealed class LiveGame : IDisposable
             _guiModeSeen = mode;
             _app.Play.SetGuiMode(mode);
         };
-        w.Players.ChatDisplayExists = () => _app.GuiRt.FindChildOf("playGui", PlayScreenHandler.ChatDisplayId) != null;
+        w.Players.ChatDisplayExists = () => IsDemo || _app.GuiRt.FindChildOf("playGui", PlayScreenHandler.ChatDisplayId) != null;
         w.Psc.OnScript = null;   // the play delegate evaluates loadPlayGui() on mode changes (PlayDelegate.SetGuiMode)
     }
 
@@ -398,6 +398,16 @@ public sealed class LiveGame : IDisposable
                 Model.Audio = savedAudio;
         }
     }
+
+    /// <summary>Toggles audio mute on the active demo.</summary>
+    public void ToggleDemoMute()
+    {
+        if (_app.Sound != null)
+            _app.Sound.Mute(!_app.Sound.Muted);
+    }
+
+    /// <summary>True when demo audio is muted.</summary>
+    public bool IsDemoMuted => _app.Sound?.Muted == true;
 
     /// <summary>Adjusts demo playback speed by one preset step.</summary>
     /// <param name="step">Positive to speed up, negative to slow down.</param>

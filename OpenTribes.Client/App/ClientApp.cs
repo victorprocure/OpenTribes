@@ -257,14 +257,43 @@ public sealed class ClientApp : IDisposable
         SimWorld.UpdateClock();
         Interp.Evaluate(ByteString.FromBytes(File.ReadAllBytes(consoleCs)), "console.cs");
         if (Opt.ViewDemo != null)
+        {
+            MountVoiceVolumes();
+            if (!Opt.NoAudio && Sound != null && !Sound.DeviceOpen && Sfx?.OpenDevice?.Invoke() == true)
+                Sound.DeviceOpen = true;
             PlayDemo(Opt.ViewDemo);
+        }
         _lastFrameMs = NowMs;
         return true;
     }
 
+    // Mounts Tribes 1.40+ voice archives (for example base/voices/male1.zip) when sound scripts did not mount them.
+    private void MountVoiceVolumes()
+    {
+        var names = new List<string>();
+        for (var e = Res.FindNext("*.zip", null, out var name); e != null; e = Res.FindNext("*.zip", e, out name))
+        {
+            if (e.FilePath.EndsWith("voices", StringComparison.OrdinalIgnoreCase))
+                names.Add(name);
+        }
+        foreach (var n in names)
+            Res.AddVolume(n);
+    }
+
     private void SetupAudio()
     {
-        Sound = new SoundManager { ReadWave = n => GfxAssets.Read(Res, n, out var d) ? d : null };
+        Sound = new SoundManager
+        {
+            ReadWave = n =>
+            {
+                if (GfxAssets.Read(Res, n, out var d))
+                    return d;
+                string? ogg = n.EndsWith(".wav", StringComparison.OrdinalIgnoreCase)
+                    ? n[..^4] + ".ogg"
+                    : !n.EndsWith(".ogg", StringComparison.OrdinalIgnoreCase) ? n + ".ogg" : null;
+                return ogg != null && GfxAssets.Read(Res, ogg, out var od) ? od : null;
+            }
+        };
         Sfx = new SfxCommands(Interp, Sound)
         {
             OpenDevice = () =>

@@ -1,5 +1,7 @@
 namespace OpenTribes.Platform.Audio;
 
+using NVorbis;
+
 /// <summary>A decoded RIFF/WAVE sound (docs/audio.md 1.1, loader 00531094).</summary>
 /// <remarks>The reader accepts what the stock loader accepts: the 12-byte header, a chunk walk with even padding that stops at the first <c>data</c> chunk (so <c>fmt </c> must come first), and a <c>fmt </c> chunk of at least 14 bytes. It does not check the format tag or the channel count. The bits per sample (offset 14) decide how the data reads: 8-bit unsigned or 16-bit signed little endian. Anything else fails the load, which makes the play call return 0.</remarks>
 public sealed class WavData
@@ -89,11 +91,13 @@ public sealed class WavData
         return new WavData { Channels = Channels, Rate = rate, Bits = Bits, Frames = outFrames, Samples = o };
     }
 
-    /// <summary>Parses a RIFF/WAVE file.</summary>
+    /// <summary>Parses a RIFF/WAVE or Ogg Vorbis file.</summary>
     /// <param name="d">The file bytes.</param>
     /// <returns>The wave, or null when the file is not accepted.</returns>
     public static WavData? TryParse(ReadOnlySpan<byte> d)
     {
+        if (d.Length >= 4 && d[0] == 'O' && d[1] == 'g' && d[2] == 'g' && d[3] == 'S')
+            return TryParseOgg(d);
         if (d.Length < 12 || d[0] != 'R' || d[1] != 'I' || d[2] != 'F' || d[3] != 'F' || d[8] != 'W' || d[9] != 'A' || d[10] != 'V' || d[11] != 'E')
             return null;
         var pos = 12;
@@ -137,5 +141,44 @@ public sealed class WavData
             pos = (int)next;
         }
         return null;
+    }
+
+    // Decodes an Ogg Vorbis sound (Tribes 1.40+ audio format) into interleaved float samples.
+    private static WavData? TryParseOgg(ReadOnlySpan<byte> d)
+    {
+        try
+        {
+            using var ms = new MemoryStream(d.ToArray(), writable: false);
+            using var reader = new VorbisReader(ms, closeOnDispose: false);
+            int channels = reader.Channels;
+            int rate = reader.SampleRate;
+            if (channels is < 1 or > 2 || rate <= 0)
+                return null;
+            var samples = new List<float>((int)Math.Min(Math.Max(reader.TotalSamples * channels, 4096), MaxResampledSamples));
+            var buf = new float[8192];
+            int n;
+            while ((n = reader.ReadSamples(buf, 0, buf.Length)) > 0)
+            {
+                if (samples.Count + n > MaxResampledSamples)
+                    break;
+                for (int i = 0; i < n; ++i)
+                    samples.Add(buf[i]);
+            }
+            int frames = samples.Count / channels;
+            if (frames <= 0)
+                return null;
+            return new WavData
+            {
+                Channels = channels,
+                Rate = rate,
+                Bits = 16,
+                Frames = frames,
+                Samples = samples.Count == frames * channels ? [.. samples] : samples.GetRange(0, frames * channels).ToArray(),
+            };
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 }
